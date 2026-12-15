@@ -52,7 +52,7 @@ struct LibraryControlsView: View {
             .settingsRow()
 
             Section {
-                link("Ranger les fichiers", "wand.and.stars", .sage.mix(with: .green, by: 0.3), badge: ready) {
+                link("Ranger les fichiers", "wand.and.stars", .brand, badge: ready) {
                     OrganizePane().paneStyle("Ranger")
                 }
                 link("Automatisation", "gearshape.2.fill", .gray) { AutomationPane().paneStyle("Automatisation") }

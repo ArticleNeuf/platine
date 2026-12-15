@@ -140,7 +140,7 @@ struct HomeView: View {
             .floatingBack(false)
             #elseif !os(tvOS)
             .underEmptyBar()
-            .titleAfterHeader(title, after: 60)
+            .titleAfterHeader(title, after: 60, brand: page == .home ? .platine : nil)
             #endif
             .platineDestinations(ownHeader: true)
             .navigationDestination(item: Binding(get: { PlayerNavigation.shared.target },
@@ -311,7 +311,7 @@ struct HomeView: View {
                         ZStack {
                             Circle().stroke(.white.opacity(0.12), lineWidth: 4)
                             Circle().trim(from: 0, to: CGFloat(match) / 100)
-                                .stroke(Color.sage, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                                .stroke(Color.echoGradient, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                             Text("\(match) %").font(.caption2.weight(.semibold).monospacedDigit())
                         }
@@ -572,7 +572,7 @@ struct HomeView: View {
             } label: {
                 HeaderIcon("person.crop.circle")
                     .overlay(alignment: .topTrailing) {
-                        if unseen > 0 { Circle().fill(Color.sage).frame(width: 9, height: 9).offset(x: -4, y: 4) }
+                        if unseen > 0 { Circle().fill(Color.echoSecondary).frame(width: 9, height: 9).offset(x: -4, y: 4) }
                     }
             }
             .pointer()

@@ -183,8 +183,8 @@ private struct HoverPlay: ViewModifier {
                         Image(systemName: playing ? "pause.fill" : "play.fill")
                         .font(.title3)
                         .frame(width: 44, height: 44)
-                        .background(Color.sage, in: .circle)
-                        .foregroundStyle(Color.base100)
+                        .background(.black.opacity(0.65), in: .circle)
+                        .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
                     }
                     .cardButton()

@@ -662,9 +662,9 @@ struct TracksView: View {
             if total == nil, error == nil { SkeletonRows(count: 12) }
             if total != nil, !tracks.isEmpty {
                 Button { player.play(tracks.shuffled(), using: client) } label: {
-                    Label("Lecture aléatoire", systemImage: "shuffle").frame(maxWidth: .infinity).foregroundStyle(Color.base100)
+                    Label("Lecture aléatoire", systemImage: "shuffle").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent)
+                .echoPrimaryButton()
                 .controlSize(.large)
                 .pointer()
                 .listRowBackground(Color.clear)

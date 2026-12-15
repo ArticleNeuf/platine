@@ -191,12 +191,12 @@ struct ArtistView: View {
             Spacer()
             Button { shuffleLibrary() } label: {
                 Group {
-                    if shuffling { ProgressView().tint(Color.base100) } else { Image(systemName: "play.fill") }
+                    if shuffling { ProgressView().tint(Color.brandContent) } else { Image(systemName: "play.fill") }
                 }
                 .font(.title2)
                 .frame(width: 56 * TV.scale, height: 56 * TV.scale)
-                .background(Color.sage, in: .circle)
-                .foregroundStyle(Color.base100)
+                .background(Color.echoButton, in: .circle)
+                .foregroundStyle(Color.brandContent)
             }
             .cardButton()
             .accessibilityLabel("Lecture aléatoire de sa discothèque")
@@ -499,9 +499,7 @@ struct ThisIsView: View {
                             .font(.headline)
                             .frame(width: 140 * TV.scale, height: 30 * TV.scale)
                     }
-                    .buttonStyle(.glassProminent).pointer()
-                    .tint(.sage)
-                    .foregroundStyle(Color.base100)
+                    .echoPrimaryButton().pointer()
                 }
             }
             .frame(maxWidth: .infinity)

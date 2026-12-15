@@ -27,6 +27,7 @@ struct MiniPlayerWindow: View {
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.largeTitle)
+                        .foregroundStyle(.white)
                         .frame(width: 40)
                         .contentTransition(.symbolEffect(.replace))
                 }

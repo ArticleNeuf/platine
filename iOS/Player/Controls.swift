@@ -35,7 +35,8 @@ struct Scrubber: View {
             let progress = PlaybackProgress.fraction(at: scrubbing ?? elapsed, duration: duration)
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.2))
-                Capsule().fill(.white.opacity(scrubbing == nil ? 0.6 : 0.9))
+                Capsule().fill(Color.echoGradient)
+                    .opacity(scrubbing == nil ? 0.86 : 1)
                     .frame(width: geometry.size.width * progress)
             }
             .frame(height: scrubbing == nil ? 7 : 12)
@@ -79,7 +80,7 @@ struct VolumeBar: View {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.2))
-                    Capsule().fill(.white.opacity(dragging ? 0.9 : 0.6))
+                    Capsule().fill(dragging ? Color.echoSecondary : .white.opacity(0.6))
                         .frame(width: geometry.size.width * CGFloat(level))
                 }
                 .frame(height: dragging ? 12 : 7)
@@ -166,11 +167,11 @@ struct QueueSection: View {
                     player.cycleRepeat()
                 } label: {
                     Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                        .foregroundStyle(player.repeatMode == .off ? Color.white : Color.base100)
+                        .foregroundStyle(player.repeatMode == .off ? Color.white : Color.brandContent)
                 }
                 .buttonStyle(.glass)
-                .tint(player.repeatMode == .off ? nil : Color.sage)
-                .background(player.repeatMode == .off ? Color.clear : Color.sage, in: .capsule)
+                .tint(player.repeatMode == .off ? nil : Color.echoButton)
+                .background(player.repeatMode == .off ? Color.clear : Color.echoButton, in: .capsule)
                 .accessibilityLabel("Répéter")
                 .pointer()
                 .accessibilityValue(["off": "Non", "all": "La pile", "one": "Ce morceau"][player.repeatMode.rawValue] ?? "")

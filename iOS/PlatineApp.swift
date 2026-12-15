@@ -7,6 +7,7 @@ struct PlatineApp: App {
     @State private var showsPlayer = false
 
     init() {
+        Palette.current = .platine
         URLProtocol.registerClass(DemoServer.self)
         URLCache.shared = URLCache(memoryCapacity: 100_000_000, diskCapacity: 1_000_000_000)
         // Les titres de navigation en Space Grotesk, comme les titres du web.
@@ -61,6 +62,7 @@ struct PlatineApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(showsPlayer: $showsPlayer)
+                .echoLaunch(.platine)
         }
         // Le menu Lecture et ses raccourcis, pour le Mac et les claviers d'iPad.
         .commands {
@@ -93,7 +95,6 @@ private struct RootView: View {
     @State private var session = Session.shared
     @State private var player = Player.shared
     @State private var showsAccount = false
-    @State private var launched = false
     @Namespace private var transition
 
     var body: some View {
@@ -161,11 +162,8 @@ private struct RootView: View {
             showsPlayer = false
             showsAccount = false
         }
-        .overlay {
-            if !launched { Splash().transition(.opacity.combined(with: .scale(scale: 1.4))) }
-        }
+        #if DEBUG
         .task {
-            #if DEBUG
             Task { await DebugScreen.runScrollScript() }
             if UserDefaults.standard.bool(forKey: "platineSeedHistory"), let client = session.client,
                let playlist = try? await client.playlists().playlists.first,
@@ -190,14 +188,11 @@ private struct RootView: View {
                let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
                 scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
             }
-            #endif
-            // Juste le temps d'un tour de disque : l'accueil s'affiche déjà depuis le disque.
-            try? await Task.sleep(for: .seconds(0.25))
-            withAnimation(.smooth(duration: 0.35)) { launched = true }
         }
+        #endif
         .environment(session)
         .environment(player)
-        .tint(.sage)
+        .tint(.echoButton)
         .preferredColorScheme(.dark)
         // Sur Mac, ni titre ni barre d'outils dans la fenêtre : les images des en-têtes montent
         // jusqu'en haut, comme dans Projecteur. Ailleurs, rien.
@@ -219,20 +214,3 @@ private struct MiniPlayerRoot: View {
     }
 }
 #endif
-
-/// La suite de l'écran de lancement : le même disque, qui se met à tourner
-/// puis s'efface sur l'app.
-private struct Splash: View {
-    @State private var turning = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Image("Record")
-            .rotationEffect(.degrees(turning ? 360 : 0))
-            .animation(.linear(duration: 4.2).repeatForever(autoreverses: false), value: turning)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.base100)
-            .ignoresSafeArea()
-            .onAppear { turning = !reduceMotion }
-    }
-}

@@ -253,7 +253,7 @@ struct DownloadsView: View {
                     Button("Autre source") { run("/downloads/tasks/\(id)/next-source") }.tint(.indigo)
                 }
             case .retry:
-                Button("Réessayer") { run("/downloads/tasks/\(id)/retry") }.tint(.sage)
+                Button("Réessayer") { run("/downloads/tasks/\(id)/retry") }.tint(.base300)
             case .none: EmptyView()
             }
         }
@@ -285,7 +285,7 @@ struct DownloadsView: View {
         if let id = Entry.serverID(item) {
             // Sans liste de fichiers, l'action vaut pour tous ceux de l'envoi.
             Button("Écarter", role: .destructive) { run("/held/\(id)/discard", body: .object([:])) }
-            Button("Importer") { run("/held/\(id)/import", body: .object([:])) }.tint(.sage)
+            Button("Importer") { run("/held/\(id)/import", body: .object([:])) }.tint(.base300)
             Button("Revérifier") { run("/held/\(id)/recheck", body: .object([:])) }.tint(.indigo)
         }
     }

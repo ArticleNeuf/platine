@@ -103,8 +103,8 @@ struct MacPlayerView: View {
                     VinylGlyph()
                         .frame(width: 18, height: 18)
                         .frame(width: 28, height: 28)
-                        .foregroundStyle(turntable ? Color.base100 : .white)
-                        .background(turntable ? Color.white.opacity(0.85) : .clear, in: .circle)
+                        .foregroundStyle(turntable ? Color.brandContent : .white)
+                        .background(turntable ? Color.echoButton : .clear, in: .circle)
                         .contentShape(.circle)
                 }
                 .help(turntable ? "Afficher la pochette" : "Afficher la platine")
@@ -182,6 +182,7 @@ struct MacPlayerView: View {
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 40))
+                        .foregroundStyle(.white)
                         .frame(width: 50)
                         .contentTransition(.symbolEffect(.replace))
                 }
@@ -193,7 +194,7 @@ struct MacPlayerView: View {
                     player.cycleRepeat()
                 } label: {
                     Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                        .foregroundStyle(player.repeatMode == .off ? .white : Color.sage)
+                        .foregroundStyle(player.repeatMode == .off ? .white : Color.echoButton)
                 }
                 .help("Répéter")
                 .pointer()
@@ -218,8 +219,8 @@ struct MacPlayerView: View {
             Image(systemName: symbol)
                 .font(.body)
                 .frame(width: 28, height: 28)
-                .foregroundStyle(panel == kind ? Color.base100 : .white)
-                .background(panel == kind ? Color.white.opacity(0.85) : .clear, in: .circle)
+                .foregroundStyle(panel == kind ? Color.brandContent : .white)
+                .background(panel == kind ? Color.echoButton : .clear, in: .circle)
                 .contentShape(.circle)
         }
         .help(help)

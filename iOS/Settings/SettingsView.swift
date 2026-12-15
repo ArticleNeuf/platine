@@ -143,7 +143,9 @@ struct SettingsView: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain).pointer()
-            Text("Platine \(Bundle.main.marketingVersion) · pressé pour DroppedNeedle \(version ?? "…")\n\(session.server)")
+            EchoWordmark(.platine, size: 20)
+                .padding(.top, 12)
+            Text("Version \(Bundle.main.marketingVersion) · pressée pour DroppedNeedle \(version ?? "…")\n\(session.server)")
                 .font(.footnote).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
                 .multilineTextAlignment(.center)
@@ -505,7 +507,7 @@ struct SettingsTab: Identifiable {
     }
 
     static let all: [SettingsTab] = [
-        SettingsTab(id: "library", title: "Discothèque", symbol: "music.note.house.fill", color: .sage.mix(with: .green, by: 0.4), tier: .setup),
+        SettingsTab(id: "library", title: "Discothèque", symbol: "music.note.house.fill", color: .brand, tier: .setup),
         SettingsTab(id: "download-client", title: "Client de téléchargement", symbol: "arrow.down.circle.fill", color: .blue, tier: .setup, adminOnly: true),
         SettingsTab(id: "indexers", title: "Indexeurs / Prowlarr", symbol: "magnifyingglass", color: .indigo, tier: .setup, adminOnly: true),
         SettingsTab(id: "lidarr-import", title: "Import Lidarr", symbol: "icloud.and.arrow.down.fill", color: .green, tier: .setup, adminOnly: true),
@@ -537,7 +539,7 @@ private extension Bundle {
     var marketingVersion: String { infoDictionary?["CFBundleShortVersionString"] as? String ?? "?" }
 }
 
-/// L'avatar de la page Compte : la photo, ou les initiales sur un dégradé sauge.
+/// L’avatar de la page Compte reprend les couleurs du vinyle en l’absence de photo.
 private nonisolated struct AvatarBadge: View {
     let initials: String
     let avatar: String?
@@ -546,16 +548,15 @@ private nonisolated struct AvatarBadge: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(LinearGradient(colors: [.sage, .sage.mix(with: .base100, by: 0.6)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-            Text(initials).font(.display(34, relativeTo: .largeTitle)).foregroundStyle(Color.base100)
+            Circle().fill(Color.echoGradient)
+            Text(initials).font(.display(34, relativeTo: .largeTitle)).foregroundStyle(Color.brandContent)
             if let avatar {
                 Cover(path: version == 0 ? avatar : "\(avatar)?v=\(version)", size: 96 * TV.scale, radius: 48 * TV.scale)
             }
             if uploading { ProgressView().tint(.white) }
         }
         .frame(width: 96 * TV.scale, height: 96 * TV.scale)
-        .overlay(Circle().strokeBorder(Color.sage.opacity(0.6), lineWidth: 2).padding(-4))
+        .overlay(Circle().strokeBorder(Color.echoGradient, lineWidth: 2).padding(-4))
         #if !os(tvOS)
         // Sur Apple TV, la photo ne se change pas : pas d'appareil photo.
         .overlay(alignment: .bottomTrailing) {

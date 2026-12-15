@@ -132,9 +132,8 @@ struct RadioView: View {
                 Button { player.play(tracks, source: source, using: client) } label: {
                     Label("Lancer la radio", systemImage: "dot.radiowaves.left.and.right")
                         .frame(maxWidth: .infinity)
-                        .foregroundStyle(Color.base100)
                 }
-                .buttonStyle(.glassProminent)
+                .echoPrimaryButton()
                 .controlSize(.large)
                 .listRowBackground(Color.clear)
                 .noRowSeparator()

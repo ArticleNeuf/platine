@@ -71,7 +71,7 @@ struct MacRoot: View {
                 browser
             }
         }
-        .tint(.sage)
+        .tint(.echoButton)
         .loadsSidebar(summary, client: client)
         .onChange(of: summary.playlists) { _, lists in
             if case let .playlist(id) = page, !lists.contains(where: { $0.id == id }) { page = .playlists }
@@ -171,6 +171,7 @@ private struct MacPlayerBar: View {
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.title2)
+                        .foregroundStyle(.white)
                         .frame(width: 24)
                         .contentTransition(.symbolEffect(.replace))
                 }
@@ -178,14 +179,18 @@ private struct MacPlayerBar: View {
                 Button { player.next() } label: { Image(systemName: "forward.fill") }.pointer()
                 Button { cycleRepeat() } label: {
                     Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                        .foregroundStyle(player.repeatMode == .off ? Color.primary : Color.sage)
+                        .foregroundStyle(player.repeatMode == .off ? Color.primary : Color.echoButton)
                 }
                 .help("Répéter").pointer()
             }
 
             Button { showsPlayer = true } label: {
                 HStack(spacing: 10) {
-                    Cover(path: track?.cover, size: 38, radius: 5)
+                    if let cover = track?.cover {
+                        Cover(path: cover, size: 38, radius: 5)
+                    } else {
+                        Image("Record").resizable().scaledToFit().frame(width: 38, height: 38).accessibilityHidden(true)
+                    }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track?.title ?? "Platine à l'arrêt").font(.callout.weight(.semibold)).oneLine()
                         Text(track.map { "\($0.artist) — \($0.album)" } ?? " ")
@@ -194,7 +199,7 @@ private struct MacPlayerBar: View {
                         GeometryReader { geometry in
                             Capsule().fill(.white.opacity(0.15))
                                 .overlay(alignment: .leading) {
-                                    Capsule().fill(.white.opacity(0.6))
+                                    Capsule().fill(Color.echoGradient)
                                         .frame(width: geometry.size.width * progress)
                                 }
                         }
@@ -235,7 +240,7 @@ private struct MacPlayerBar: View {
 
     private func toggle(_ kind: MacRoot.Inspector, _ symbol: String, help: String) -> some View {
         Button { inspector = inspector == kind ? nil : kind } label: {
-            Image(systemName: symbol).foregroundStyle(inspector == kind ? Color.sage : Color.primary)
+            Image(systemName: symbol).foregroundStyle(inspector == kind ? Color.echoButton : Color.primary)
         }
         .help(help)
         .pointer()

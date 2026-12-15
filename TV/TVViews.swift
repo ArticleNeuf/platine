@@ -335,7 +335,7 @@ struct TVNowPlaying: View {
 
     // MARK: Commandes
 
-    /// Aléatoire, répétition, cœur et « ••• », à droite, en ronds de verre sans couleur.
+    /// Aléatoire, répétition, cœur et « ••• », à droite.
     private var buttons: some View {
         HStack(spacing: 24) {
             Spacer()
@@ -343,7 +343,7 @@ struct TVNowPlaying: View {
             // à leur place (cœur et « ••• » sont calés à droite, rien ne bouge).
             Group {
                 round("shuffle", "shuffle") { player.shuffleUpcoming() }
-                round(player.repeatMode == .one ? "repeat.1" : "repeat", "repeat") {
+                round(player.repeatMode == .one ? "repeat.1" : "repeat", "repeat", active: player.repeatMode != .off) {
                     player.cycleRepeat()
                 }
             }
@@ -351,7 +351,8 @@ struct TVNowPlaying: View {
             .disabled(!queue || lyrics)
             .animation(.easeInOut(duration: 0.6), value: queue && !lyrics)
             if let track = player.current {
-                round(hearts.contains(track) ? "heart.fill" : "heart", "heart") {
+                let liked = hearts.contains(track)
+                round(liked ? "heart.fill" : "heart", "heart", active: liked) {
                     Task { await hearts.toggle(track, client) }
                 }
                 Menu {
@@ -366,13 +367,13 @@ struct TVNowPlaying: View {
         }
     }
 
-    private func round(_ symbol: String, _ id: String, action: @escaping () -> Void) -> some View {
+    private func round(_ symbol: String, _ id: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 26, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 70, height: 70)
         }
-        .buttonStyle(RoundStyle())
+        .buttonStyle(RoundStyle(selected: active))
         .focused($focus, equals: .control(id))
     }
 
@@ -392,7 +393,7 @@ struct TVNowPlaying: View {
                 // Le passé collé au trait, sans arrondi : seule la barre entière est arrondie.
                 ZStack(alignment: .leading) {
                     Rectangle().fill(.white.opacity(focused ? 0.3 : 0.2))
-                    if focused { Rectangle().fill(.white.opacity(0.5)).frame(width: x) }
+                    Rectangle().fill(focused ? Color.white : Color.sage).frame(width: x)
                 }
                 .frame(height: height)
                 .clipShape(Capsule())
@@ -408,7 +409,7 @@ struct TVNowPlaying: View {
                     Text("-" + clock(max(player.duration - position, 0))).offset(y: 24)
                 }
                 .font(.system(size: 22).monospacedDigit())
-                .foregroundStyle(focused ? .primary : .secondary)
+                .foregroundStyle(.white.opacity(focused ? 1 : 0.75))
             }
             .frame(height: 52)
         }
@@ -444,7 +445,7 @@ struct TVNowPlaying: View {
                 .buttonStyle(RoundStyle(selected: turntable))
                 .focused($focus, equals: .control("turntable"))
                 .accessibilityLabel("Platine")
-                // Comme Musique : une capsule sombre, deux interrupteurs ; allumé, un rond blanc.
+                // Le blanc est réservé au focus de la télécommande.
                 // L'un ou l'autre, ou aucun : les paroles cachent le carrousel.
                 HStack(spacing: 6) {
                     segment("quote.bubble", on: lyrics, "Paroles") { withAnimation(.smooth(duration: 0.6)) { lyrics.toggle(); if lyrics { queue = false } } }
@@ -491,33 +492,34 @@ struct TVNowPlaying: View {
     }
 }
 
-/// Les boutons de Musique : un rond (ou une capsule) translucide, l'icône blanche ; au focus, blanc
-/// plein et l'icône noire. Sans la teinte de l'app, ni le plateau de tvOS.
+/// Au focus, le blanc et le noir de tvOS passent devant la couleur de la commande.
 struct RoundStyle: ButtonStyle {
     enum Shape { case circle, capsule }
     var shape = Shape.circle
     /// Le rond translucide au repos ; sans lui, rien qu'au focus (les choix d'un sélecteur).
     var resting = true
-    /// Allumé (un interrupteur) : blanc plein même sans le focus.
+    /// L’action principale et les options activées restent en vert pastel hors focus.
     var selected = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Body(label: configuration.label, pressed: configuration.isPressed, shape: shape, resting: resting, selected: selected)
+        let fill = selected ? Color.echoButton : resting ? .white.opacity(0.18) : .clear
+        return Body(label: configuration.label, pressed: configuration.isPressed, shape: shape,
+                    ink: selected ? .brandContent : .white, background: fill)
     }
 
     private struct Body<Label: View>: View {
         let label: Label
         let pressed: Bool
         let shape: Shape
-        let resting: Bool
-        let selected: Bool
+        let ink: Color
+        let background: Color
         @Environment(\.isFocused) private var focused
 
         var body: some View {
             label
-                .foregroundStyle(focused ? Color.black : Color.white)
+                .foregroundStyle(focused ? Color.black : ink)
                 .background {
-                    let fill = focused ? Color.white : selected ? .white.opacity(0.4) : resting ? .white.opacity(0.18) : .clear
+                    let fill = focused ? Color.white : background
                     if shape == .circle { Circle().fill(fill) } else { Capsule().fill(fill) }
                 }
                 .scaleEffect(pressed ? 0.95 : focused ? 1.1 : 1)
@@ -543,6 +545,7 @@ struct Equalizer: View {
                 }
             }
             .frame(height: 22, alignment: .bottom)
+            .foregroundStyle(Color.echoGradient)
             .animation(.easeInOut(duration: 0.22), value: tick)
         }
     }

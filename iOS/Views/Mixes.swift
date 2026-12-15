@@ -235,9 +235,8 @@ struct GenreView: View {
                     } label: {
                         Label(mixing ? "On sort les disques…" : "Lire le mix \(name)", systemImage: "shuffle")
                             .frame(maxWidth: .infinity)
-                            .foregroundStyle(Color.base100)
                     }
-                    .buttonStyle(.glassProminent)
+                    .echoPrimaryButton()
                     .controlSize(.large)
                     .pointer()
                     .clickDisabled(owned.isEmpty || mixing)
@@ -302,9 +301,8 @@ struct WeeklyView: View {
                 Button { playOwned() } label: {
                     Label(resolving ? "On cherche dans les bacs…" : "Lire ce qui est dans les bacs", systemImage: "play.fill")
                         .frame(maxWidth: .infinity)
-                        .foregroundStyle(Color.base100)
                 }
-                .buttonStyle(.glassProminent)
+                .echoPrimaryButton()
                 .controlSize(.large)
                 .pointer()
                 .clickDisabled(resolving)

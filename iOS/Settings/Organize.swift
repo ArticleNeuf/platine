@@ -640,9 +640,9 @@ struct PreviewView: View {
                 .clickDisabled(busy || loadError != nil || detail?["state"]?.string != "ready")
             Spacer()
             Button { typed = ""; applying = true } label: {
-                Text(eligibleCount > 0 ? "\(applyTitle) (\(eligibleCount))" : applyTitle).foregroundStyle(Color.base100)
+                Text(eligibleCount > 0 ? "\(applyTitle) (\(eligibleCount))" : applyTitle)
             }
-            .buttonStyle(.glassProminent)
+            .echoPrimaryButton()
             .pointer()
             .clickDisabled(!canApply)
         }

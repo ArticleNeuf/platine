@@ -213,6 +213,7 @@ struct PlayerView: View {
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 52))
+                        .foregroundStyle(.white)
                         .frame(width: 70, height: 70)
                         .contentTransition(.symbolEffect(.replace))
                 }
@@ -259,12 +260,11 @@ struct PlayerView: View {
         .buttonStyle(.plain)
     }
 
-    /// Un bouton à bascule comme les paroles de Musique : plein quand il est actif.
     private func toggle(on: Bool, @ViewBuilder icon: () -> some View) -> some View {
         icon()
             .frame(width: 40, height: 40)
-            .foregroundStyle(on ? Color.base100 : .white.opacity(0.7))
-            .background(on ? Color.white.opacity(0.85) : .clear, in: .circle)
+            .foregroundStyle(on ? Color.brandContent : .white.opacity(0.76))
+            .background(on ? Color.echoButton : .clear, in: .circle)
     }
 }
 

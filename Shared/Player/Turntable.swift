@@ -33,10 +33,12 @@ struct Turntable: View {
                 // Le verre reste fixe : seuls les sillons et l'étiquette tournent dessous.
                 .modifier(Glass(on: glass))
 
-                // Le reflet ne tourne pas avec le disque.
+                // Le reflet fixe effleure les sillons sans teinter la pochette.
                 Circle()
-                    .fill(EllipticalGradient(colors: [.white.opacity(0.08), .clear],
-                                             center: UnitPoint(x: 0.33, y: 0.27), endRadiusFraction: 0.58))
+                    .strokeBorder(LinearGradient(colors: [Color.echoSecondary.opacity(0.24), .clear,
+                                                           Color.brand.opacity(0.15)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing),
+                                  lineWidth: side * 0.33)
                     .allowsHitTesting(false)
 
                 if showsArm { tonearm(side) }
@@ -59,7 +61,7 @@ struct Turntable: View {
         ZStack {
             // Un vinyle fumé : assez transparent pour que le verre laisse passer le fond.
             Circle()
-                .fill(EllipticalGradient(colors: [Color(hex: 0x1A2216).opacity(0.78), Color.base100.opacity(0.9)],
+                .fill(EllipticalGradient(colors: [Color.base300.opacity(0.78), Color.base100.opacity(0.9)],
                                          endRadiusFraction: 0.48))
 
             Canvas { context, size in
@@ -81,11 +83,11 @@ struct Turntable: View {
                 if let cover {
                     Cover(path: cover, size: side * 0.33, radius: 0)
                 } else {
-                    // Sans disque en cours, l'étiquette sauge de l'icône.
+                    // L’étiquette du disque de l’icône, sans modifier les pochettes.
                     Circle()
-                        .fill(RadialGradient(colors: [Color(hex: 0xD2EAB8), Color(hex: 0x9FC27F)],
-                                             center: UnitPoint(x: 0.35, y: 0.35), startRadius: 0, endRadius: side * 0.2))
-                        .overlay(Circle().strokeBorder(Color.base100.opacity(0.25), lineWidth: 1.5).padding(side * 0.045))
+                        .fill(Color.echoGradient)
+                        .overlay(Circle().strokeBorder(Color.brandContent.opacity(0.25), lineWidth: 1.5).padding(side * 0.06))
+                        .overlay(Circle().fill(.white.opacity(0.22)).scaleEffect(0.43))
                         .frame(width: side * 0.33, height: side * 0.33)
                 }
             }
@@ -94,7 +96,7 @@ struct Turntable: View {
                 .shadow(color: .black.opacity(0.6), radius: 4, y: 2)
 
             Circle()
-                .fill(Color.base100)
+                .fill(Color.brandContent)
                 .overlay(Circle().strokeBorder(.white.opacity(0.3), lineWidth: 1))
                 .frame(width: side * 0.03)
         }
@@ -125,7 +127,7 @@ struct Turntable: View {
                     .frame(width: width, height: side * 0.055)
                     .shadow(color: .black.opacity(0.5), radius: 3, x: 2, y: 3)
                 Capsule()
-                    .fill(Color.sage)
+                    .fill(Color.brand)
                     .frame(width: 2, height: side * 0.012)
             }
             .frame(width: width, height: length, alignment: .top)

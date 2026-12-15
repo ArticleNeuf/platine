@@ -184,9 +184,7 @@ struct AlbumView: View {
                             .font(.headline)
                             .frame(width: 140 * TV.scale, height: 30 * TV.scale)
                     }
-                    .buttonStyle(.glassProminent).pointer()
-                    .tint(.white)
-                    .foregroundStyle(.black)
+                    .echoPrimaryButton().pointer()
 
                     Button { player.playNext(tracks, using: client) } label: {
                         Image(systemName: "text.line.first.and.arrowtriangle.forward").frame(width: 30 * TV.scale, height: 30 * TV.scale)

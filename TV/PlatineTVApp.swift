@@ -5,6 +5,7 @@ import SwiftUI
 @main
 struct PlatineTVApp: App {
     init() {
+        Palette.current = .platine
         URLProtocol.registerClass(DemoServer.self)
         URLCache.shared = URLCache(memoryCapacity: 100_000_000, diskCapacity: 1_000_000_000)
         if let client = Session.shared.client { Player.shared.connect(client) }
@@ -20,6 +21,7 @@ struct PlatineTVApp: App {
     var body: some Scene {
         WindowGroup {
             TVRoot()
+                .echoLaunch(.platine)
         }
     }
 }
@@ -201,6 +203,8 @@ private struct TVSettings: View {
                         .accessibilityLabel("Ajouter un compte")
                 }
             }
+            EchoWordmark(.platine, size: 32)
+                .frame(maxWidth: .infinity)
         }
         .confirmationDialog(chosen?.name ?? "", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }),
                             titleVisibility: .visible, presenting: chosen) { account in

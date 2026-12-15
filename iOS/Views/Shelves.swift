@@ -331,7 +331,7 @@ struct DateTile: View {
         VStack(spacing: 0) {
             Text(date?.formatted(.dateTime.month(.abbreviated)) ?? "—")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.sage)
+                .foregroundStyle(Color.echoSecondary)
                 .textCase(.lowercase)
             Text(date?.formatted(.dateTime.day()) ?? "?")
                 .font(.display(26, relativeTo: .title))
@@ -400,9 +400,9 @@ struct ExploreCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            LinearGradient(colors: [Color.sage.opacity(0.55), Color.base300], startPoint: .topLeading, endPoint: .bottomTrailing)
+            EchoBackground(.platine)
                 .frame(width: width, height: width)
-                .overlay { Image(systemName: symbol).font(.system(size: width * 0.3, weight: .medium)).foregroundStyle(.white) }
+                .overlay { Image(systemName: symbol).font(.system(size: width * 0.3, weight: .medium)).foregroundStyle(Color.echoGradient) }
                 .clipShape(.rect(cornerRadius: 8))
             Text(title).font(.subheadline.weight(.medium)).oneLine()
             Text(subtitle).font(.caption).foregroundStyle(.secondary).oneLine()

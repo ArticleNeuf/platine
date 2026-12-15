@@ -298,11 +298,16 @@ struct Disc: View {
         GeometryReader { geometry in
             let side = geometry.size.width
             ZStack {
-                Circle().fill(Color(white: 0.08))
+                Circle().fill(LinearGradient(colors: [.base300, .base100], startPoint: .topLeading, endPoint: .bottomTrailing))
                 ForEach([0.1, 0.2, 0.3], id: \.self) { inset in
-                    Circle().strokeBorder(.white.opacity(0.06), lineWidth: 1).padding(side * inset)
+                    Circle().strokeBorder(Color.echoSecondary.opacity(0.14), lineWidth: 1).padding(side * inset)
                 }
-                Cover(path: cover, size: side * 0.33, radius: side * 0.165)
+                if let cover {
+                    Cover(path: cover, size: side * 0.33, radius: side * 0.165)
+                } else {
+                    Circle().fill(Color.echoGradient).frame(width: side * 0.33)
+                        .overlay(Circle().fill(Color.brandContent).frame(width: side * 0.03))
+                }
             }
         }
         .aspectRatio(1, contentMode: .fit)

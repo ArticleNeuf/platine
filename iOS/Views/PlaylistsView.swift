@@ -80,7 +80,7 @@ struct PlaylistsView: View {
         .navigationTitle("Playlists")
         .toolbar {
             // Un symbole système : la barre d'outils du Mac affiche les images à leur taille d'origine.
-            // Un vrai libellé : un bouton à icône seule est rempli de sauge par la barre d’outils du Mac.
+            // La barre d’outils du Mac remplit les boutons à icône seule avec la couleur d’accent.
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { name = ""; naming = true } label: {
                     Label("Nouvelle", systemImage: "plus").labelStyle(.titleAndIcon)
@@ -245,7 +245,7 @@ struct PlaylistView: View {
                 Button { player.play(playable, source: source, using: client) } label: {
                     Label("Lecture", systemImage: "play.fill").font(.headline).frame(width: 140 * TV.scale, height: 30 * TV.scale)
                 }
-                .buttonStyle(.glassProminent).tint(.white).foregroundStyle(.black).pointer()
+                .echoPrimaryButton().pointer()
                 Button { player.playNext(playable, using: client) } label: {
                     Image(systemName: "text.line.first.and.arrowtriangle.forward").frame(width: 30 * TV.scale, height: 30 * TV.scale)
                 }

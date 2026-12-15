@@ -81,6 +81,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             }
             if let cover = row.cover {
                 Task { if let image = await Cover.load(cover, client: client) { item.setImage(image) } }
+            } else {
+                item.setImage(UIImage(named: "Record"))
             }
             return item
         }
