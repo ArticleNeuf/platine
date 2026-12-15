@@ -37,7 +37,6 @@
 				Info.plist,
 				Integration/CarPlay.swift,
 				Integration/Siri.swift,
-				Platine.entitlements,
 				PlatineApp.swift,
 				Player/Controls.swift,
 				Player/MiniPlayer.swift,
@@ -158,8 +157,8 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				A1000000000000000000F102 /* TV */,
 				A1000000000000000000F002 /* iOS */,
+				A1000000000000000000F102 /* TV */,
 				A1000000000000000000F202 /* Shared */,
 			);
 			name = PlatineTV;
@@ -198,7 +197,7 @@
 			mainGroup = A1000000000000000000F004;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				A1000000000000000000F310 /* XCRemoteSwiftPackageReference "coulisse" */,
+				A1000000000000000000F310 /* XCLocalSwiftPackageReference "coulisse" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A1000000000000000000F005 /* Products */;
@@ -491,26 +490,22 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		A1000000000000000000F310 /* XCRemoteSwiftPackageReference "coulisse" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/cbrunie/coulisse";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 2.0.0;
-			};
+/* Begin XCLocalSwiftPackageReference section */
+		A1000000000000000000F310 /* XCLocalSwiftPackageReference "coulisse" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../coulisse;
 		};
-/* End XCRemoteSwiftPackageReference section */
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		A1000000000000000000F311 /* Coulisse */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = A1000000000000000000F310 /* XCRemoteSwiftPackageReference "coulisse" */;
+			package = A1000000000000000000F310 /* XCLocalSwiftPackageReference "coulisse" */;
 			productName = Coulisse;
 		};
 		A1000000000000000000F312 /* Coulisse */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = A1000000000000000000F310 /* XCRemoteSwiftPackageReference "coulisse" */;
+			package = A1000000000000000000F310 /* XCLocalSwiftPackageReference "coulisse" */;
 			productName = Coulisse;
 		};
 /* End XCSwiftPackageProductDependency section */

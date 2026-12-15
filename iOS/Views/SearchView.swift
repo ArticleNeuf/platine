@@ -18,23 +18,40 @@ struct SearchView: View {
     // Deux sources de vitesses différentes : la discothèque répond vite, MusicBrainz moins.
     @State private var loadingLibrary = false
     @State private var loadingCatalogue = false
-    @State private var recents = SearchHistory.load()
+    @State private var history: SearchHistory = {
+        let session = Session.shared
+        let key = session.searchHistoryKey
+        let revision = session.revision
+        return SearchHistory(UserDefaults.standard.stringArray(forKey: key) ?? []) { items in
+            guard session.revision == revision else { return }
+            UserDefaults.standard.set(items, forKey: key)
+        }
+    }()
+    /// Ses styles les plus écoutés, pour « Explorer » quand on n'a encore rien tapé.
+    @State private var genres: [HomeItem] = []
+    /// Le style ouvert depuis « Explorer ».
+    @State private var openedGenre: String?
 
     private var query: String { text.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
         NavigationStack {
-            List {
-                #if !targetEnvironment(macCatalyst) && !os(tvOS)
-                // Le titre et le champ dans la page : de l'air au-dessus, et entre les deux.
-                VStack(alignment: .leading, spacing: 14) {
-                    PageTitle("Rechercher")
-                    Coulisse.SearchField(text: $text, prompt: "Un disque, un artiste, une plage…") { remember(query) }
+            SearchPage(text: $text, prompt: "Un disque, un artiste, une plage…", history: history,
+                       loading: loadingLibrary || loadingCatalogue, isEmpty: isEmpty, error: error) {
+                #if !os(tvOS)
+                if !genres.isEmpty {
+                    let width: CGFloat = Screen.isWide ? 150 : 100
+                    ExploreGrid(minimum: width) {
+                        ForEach(genres) { genre in
+                            Button { openedGenre = genre.name } label: {
+                                MixCard(title: genre.name.capitalized, subtitle: "", covers: [], width: width, genre: genre.name)
+                            }
+                            .pointer()
+                        }
+                    }
                 }
-                .listRowBackground(Color.clear)
-                .noRowSeparator()
                 #endif
-                if query.isEmpty { recentSearches }
+            } results: {
                 if loadingCatalogue, artists.isEmpty { skeletonArtists }
                 if !artists.isEmpty {
                     heading("Artistes")
@@ -50,7 +67,7 @@ struct SearchView: View {
                             }
                         }
                     }
-                    .scrollIndicators(.hidden)
+                    .railScroll()
                     .listRowBackground(Color.clear)
                     .noRowSeparator()
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
@@ -72,6 +89,7 @@ struct SearchView: View {
                                 EmptyView()
                             }
                         }
+                        .pointer()
                         .listRowBackground(Color.clear)
                     }
                 }
@@ -98,30 +116,23 @@ struct SearchView: View {
                     }
                 }
             }
-            .listStyle(.plain)
-            .overlay {
-                if loadingLibrary || loadingCatalogue || !isEmpty || query.isEmpty {
-                    EmptyView()
-                } else if let error {
-                    ContentUnavailableView("Recherche impossible", systemImage: "wifi.exclamationmark",
-                                           description: Text(error))
-                } else {
-                    ContentUnavailableView.search(text: query)
-                }
-            }
-            .pageBackground()
-            #if targetEnvironment(macCatalyst) || os(tvOS)
-            .navigationTitle("Rechercher")
-            .searchable(text: $text, prompt: "Un disque, un artiste, une plage…")
-            .onSubmit(of: .search) { remember(query) }
-            #else
-            .underEmptyBar()
-            .titleAfterHeader("Rechercher", after: 60)
+            #if !os(tvOS)
+            .task { await loadGenres() }
+            .navigationDestination(item: $openedGenre) { GenreView(name: $0) }
             #endif
             .platineDestinations(ownHeader: true)
             .task(id: query) { await search(query) }
         }
     }
+
+    #if !os(tvOS)
+    // ponytail: les styles de l'accueil (`genre_list`), sans image ; ceux de /discover ont des
+    // pochettes (`genre_artwork`) mais la page entière est lourde à charger pour ça.
+    private func loadGenres() async {
+        guard genres.isEmpty else { return }
+        genres = (try? await client.home())?.topGenres?.items ?? []
+    }
+    #endif
 
     private func heading(_ title: String) -> some View { ListHeading(title: title) }
 
@@ -142,21 +153,20 @@ struct SearchView: View {
         // Le squelette dès la première lettre, sans attendre la fin de la frappe.
         loadingLibrary = true
         loadingCatalogue = true
-        try? await Task.sleep(for: .milliseconds(400))
-        guard !Task.isCancelled else { return }
-        #if DEBUG
-        if DebugScreen.slow { try? await Task.sleep(for: .seconds(30)) }
-        #endif
-        library = LibrarySearch(albums: [], tracks: [])
-        catalogue = []
-        artists = []
-        error = nil
-        async let local: Void = searchLibrary(query)
-        async let remote: Void = searchCatalogue(query)
-        _ = await (local, remote)
-        // Une recherche qu'on laisse à l'écran est gardée : pas les « da », « daf »… de la frappe.
-        try? await Task.sleep(for: .seconds(2))
-        if !Task.isCancelled, !isEmpty { remember(query) }
+        await history.search(query, after: .milliseconds(400)) {
+            #if DEBUG
+            if DebugScreen.slow { try? await Task.sleep(for: .seconds(30)) }
+            guard !Task.isCancelled else { return false }
+            #endif
+            library = LibrarySearch(albums: [], tracks: [])
+            catalogue = []
+            artists = []
+            error = nil
+            async let local: Void = searchLibrary(query)
+            async let remote: Void = searchCatalogue(query)
+            _ = await (local, remote)
+            return !isEmpty
+        }
     }
 
     /// La bibliothèque peut manquer (pas de dossier local) sans bloquer le catalogue.
@@ -181,57 +191,6 @@ struct SearchView: View {
         loadingCatalogue = false
     }
 
-    private func remember(_ query: String) {
-        guard !query.isEmpty else { return }
-        recents = SearchHistory.adding(query, to: recents)
-        SearchHistory.save(recents)
-    }
-
-    // MARK: Recherches récentes
-
-    @ViewBuilder
-    private var recentSearches: some View {
-        if !recents.isEmpty {
-            HStack {
-                Text("Recherches récentes").font(.display(20, relativeTo: .title3)).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Effacer") {
-                    recents = []
-                    SearchHistory.save([])
-                }
-                .font(.subheadline)
-                .buttonStyle(.borderless)
-            }
-            .listRowBackground(Color.clear)
-            .noRowSeparator()
-            ForEach(recents, id: \.self) { recent in
-                HStack(spacing: 12) {
-                    Button { text = recent } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "clock.arrow.circlepath").foregroundStyle(Color.sage)
-                            Text(recent).oneLine()
-                            Spacer(minLength: 0)
-                        }
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.primary)
-                    Button { forget(recent) } label: { Image(systemName: "xmark").font(.caption) }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Retirer \(recent)")
-                }
-                .listRowBackground(Color.clear)
-                .macRowSpacing()
-            }
-        }
-    }
-
-    private func forget(_ recent: String) {
-        recents.removeAll { $0 == recent }
-        SearchHistory.save(recents)
-    }
-
     // MARK: Squelettes
 
     @ViewBuilder
@@ -240,7 +199,7 @@ struct SearchView: View {
         HStack(spacing: 14) {
             ForEach(0 ..< 5, id: \.self) { _ in
                 VStack(spacing: 8) {
-                    Circle().fill(Color.base300).frame(width: 90, height: 90).pulsing()
+                    Circle().fill(Color.base300).frame(width: 90, height: 90).skeletonPulse()
                     SkeletonLine(width: 60)
                 }
             }
@@ -259,26 +218,22 @@ struct SearchView: View {
     }
 }
 
-/// Les dernières recherches, gardées sur l'appareil et effacées à la déconnexion.
-enum SearchHistory {
-    static let key = "searchHistory"
-    private static let limit = 15
-
-    static func load() -> [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
-    static func save(_ recents: [String]) { UserDefaults.standard.set(recents, forKey: key) }
-
-    /// En tête de liste, sans doublon (« Muse » et « muse » comptent pour un), et limité.
-    static func adding(_ query: String, to recents: [String]) -> [String] {
-        let others = recents.filter { $0.compare(query, options: [.caseInsensitive, .diacriticInsensitive]) != .orderedSame }
-        return Array(([query] + others).prefix(limit))
-    }
-
-    #if DEBUG
-    /// ponytail: la vérification, lancée avec `-platineSelfTest YES`.
+#if DEBUG
+extension SearchHistory {
+    /// Vérification lancée avec `-platineSelfTest YES`.
     static func check() {
-        assert(adding("muse", to: ["Daft Punk", "Muse"]) == ["muse", "Daft Punk"])
-        assert(adding("Café", to: ["cafe"]) == ["Café"])
-        assert(adding("x", to: (1 ... 20).map(String.init)).count == limit)
+        var saved: [String] = []
+        let history = SearchHistory(["Daft Punk", "Muse", "cafe"]) { saved = $0 }
+        history.remember("muse")
+        assert(saved == ["muse", "Daft Punk", "cafe"])
+        history.remember("Café")
+        assert(saved == ["Café", "muse", "Daft Punk"])
+        for index in 1 ... 20 { history.remember(String(index)) }
+        assert(history.items == (6 ... 20).reversed().map(String.init))
+        history.remove("20")
+        assert(saved.first == "19")
+        history.clear()
+        assert(saved.isEmpty)
     }
-    #endif
 }
+#endif

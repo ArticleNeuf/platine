@@ -81,7 +81,7 @@ struct PlayerView: View {
                 }
             }
             .scrollPosition($position)
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.never)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y > geometry.containerSize.height / 3
             } action: { _, past in
@@ -169,16 +169,7 @@ struct PlayerView: View {
                 }
                 Spacer(minLength: 0)
                 Menu {
-                    if let route = track?.albumRoute {
-                        Button("Aller à l'album", systemImage: "square.stack") { open(route) }
-                    }
-                    if let route = track?.artistRoute {
-                        Button("Aller à l'artiste", systemImage: "music.microphone") { open(route) }
-                    }
-                    Button("Mélanger la pile", systemImage: "shuffle") { player.shuffleUpcoming() }
-                    Button("Vider la pile", systemImage: "text.badge.minus", role: .destructive) {
-                        player.removeUpcoming(at: IndexSet(player.upcoming.indices.map { $0 - player.index - 1 }))
-                    }
+                    PlaybackMenuActions(open: open)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.body.weight(.semibold))

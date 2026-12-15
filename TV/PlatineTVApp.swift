@@ -6,6 +6,7 @@ import SwiftUI
 struct PlatineTVApp: App {
     init() {
         URLProtocol.registerClass(DemoServer.self)
+        URLCache.shared = URLCache(memoryCapacity: 100_000_000, diskCapacity: 1_000_000_000)
         if let client = Session.shared.client { Player.shared.connect(client) }
         // Les pages de l'iPhone à l'échelle de la télé.
         Font.displayScale = TV.scale
@@ -28,7 +29,7 @@ private struct TVRoot: View {
     @State private var session = Session.shared
     @State private var player = Player.shared
     @State private var tab = TVTab.debugStart ?? .home
-    @State private var unseen = 0
+    private var unseen: Int { NavigationSummary.shared.unseen }
 
     var body: some View {
         Group {
@@ -72,10 +73,12 @@ private struct TVRoot: View {
                     if let crate = try? await client.crate() { player.play(crate.items.map(\.track), using: client) }
                 }
                 #endif
-                .task(id: client.token) {
+                .id(session.revision)
+                .task(id: session.revision) { await NavigationSummary.shared.loadUnseen(client) }
+                .task(id: session.revision) {
                     player.connect(client)
                     await session.refreshUser()
-                    unseen = (try? await client.unseenReleases().count) ?? 0
+                    guard !Task.isCancelled else { return }
                     // Comme l'iPhone : sans l'annuaire, « Voir l'artiste » ne mène nulle part.
                     await ArtistDirectory.shared.load(client)
                 }
@@ -83,6 +86,7 @@ private struct TVRoot: View {
                 TVLoginView()
             }
         }
+        .onChange(of: session.revision) { _, _ in tab = .home }
         .environment(session)
         .environment(player)
         #if DEBUG
@@ -147,6 +151,7 @@ extension TVTab {
 /// Qui écoute ? Les comptes enregistrés en médaillons ; en choisir un ouvre son accueil. On en
 /// ajoute dans Réglages.
 private struct WhoIsListening: View {
+    @FocusState private var focused: String?
     let done: () -> Void
     @Environment(Session.self) private var session
 
@@ -160,8 +165,10 @@ private struct WhoIsListening: View {
                     ProfileBubble(name: account.name, caption: account.host, current: account == session.current)
                 }
                 .buttonStyle(.bubble)
+                .focused($focused, equals: account.id)
             }
         }
+        .onAppear { focused = session.current?.id }
     }
 }
 
@@ -173,39 +180,28 @@ private struct TVSettings: View {
 
     var body: some View {
         @Bindable var session = session
-        VStack(alignment: .leading, spacing: 50) {
+        SettingsPage {
             VStack(alignment: .leading, spacing: 14) {
                 FilterTitle("Serveur")
-                HStack(spacing: 24) {
-                    Text("DroppedNeedle").frame(width: 340, alignment: .leading)
-                    TextField("https://", text: $session.server)
-                        .textContentType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
+                ServerField("DroppedNeedle", prompt: "https://", text: $session.server)
                 Text("Celui des comptes que tu ajoutes ; chaque compte garde le sien.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 10) {
                 FilterTitle("Comptes")
-                HStack(alignment: .top, spacing: 60) {
+                ProfileStrip { side in
                     ForEach(session.accounts) { account in
                         Button { chosen = account } label: {
-                            ProfileBubble(name: account.name, caption: account.host, current: account == session.current)
+                            ProfileBubble(name: account.name, caption: account.host, current: account == session.current, side: side)
                         }
                         .buttonStyle(.bubble)
                     }
-                    Button { session.addAccount() } label: { ProfileBubble(name: "Ajouter", symbol: "plus") }
+                    Button { session.addAccount() } label: { ProfileBubble(name: "Ajouter", symbol: "plus", side: side) }
                         .buttonStyle(.bubble)
                         .accessibilityLabel("Ajouter un compte")
                 }
-                .padding(.vertical, 24)
             }
         }
-        .padding(80)
-        .frame(maxWidth: 1100, alignment: .leading)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .pageBackground()
         .confirmationDialog(chosen?.name ?? "", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }),
                             titleVisibility: .visible, presenting: chosen) { account in
             if account != session.current { Button("Utiliser ce compte") { session.use(account) } }

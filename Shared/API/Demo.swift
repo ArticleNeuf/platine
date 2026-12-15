@@ -233,7 +233,7 @@ nonisolated final class DemoServer: URLProtocol {
         default:
             // Demandes, suivis, concerts… : vides en démo. La forme commune convient à toutes ces listes.
             if method == "GET" {
-                return (200, ["items": [], "total": 0, "count": 0, "artists": [], "playlists": [], "connections": [],
+                return (200, ["items": [], "entries": [], "total": 0, "count": 0, "artists": [], "playlists": [], "connections": [],
                               "configured": false, "sections": []])
             }
             return (403, ["detail": "Indisponible en mode démo."])

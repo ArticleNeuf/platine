@@ -9,7 +9,6 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.client) private var client
     @Environment(Session.self) private var session
-    @Environment(Player.self) private var player
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isPresented) private var isPresented
 
@@ -26,88 +25,24 @@ struct SettingsView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var error: String?
+    /// Le compte dont on ouvre les options (Apple TV, sans menu).
+    @State private var chosen: Account?
 
     var body: some View {
         NavigationStack {
-            List {
+            SettingsPage {
                 header
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
+                SettingsCard("Qui écoute ?", footer: "Un compte, sa discothèque et ses écoutes.") { profiles }
+                SettingsCard("Comptes") { accountRows }
+                SettingsCard("Serveur", footer: "Celui des comptes que tu ajoutes ; chaque compte garde le sien.") { serverRow }
+                // ponytail: « Écouter ensemble » (comme « Regarder ensemble » de Projecteur) reste à décider.
 
-                Section("Mon compte") {
-                    Button { newName = profile?.displayName ?? ""; renaming = true } label: {
-                        row("Nom affiché", symbol: "person.text.rectangle", color: .sky.mix(with: .blue, by: 0.4)) {
-                            Text(profile?.displayName ?? "…").foregroundStyle(.secondary)
-                        }
-                    }
-                    .foregroundStyle(.primary)
-                    if let email = profile?.email {
-                        row("E-mail", symbol: "envelope.fill", color: .blue) {
-                            Text(email).foregroundStyle(.secondary).oneLine().truncationMode(.middle)
-                        }
-                    }
-                    NavigationLink { AccountSecurityView() } label: {
-                        row("Mot de passe et sessions", symbol: "key.fill", color: .gray) { EmptyView() }
-                    }
-                }
-                .settingsRow()
-
-                if !connections.isEmpty {
-                    Section("Services connectés") {
-                        ForEach(connections) { connection in
-                            NavigationLink { ConnectionView(service: connection.service) } label: {
-                                row(Service.name(connection.service), symbol: Service.symbol(connection.service),
-                                    color: Service.color(connection.service), brand: connection.service) {
-                                    if connection.enabled {
-                                        HStack(spacing: 6) {
-                                            Text(connection.username ?? "").foregroundStyle(.secondary)
-                                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.sage)
-                                        }
-                                    } else {
-                                        Text("Connecter").sageText()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .settingsRow()
-                }
-
+                myAccount
+                connectionsCard
                 if preferences != nil { listening }
-
-                ForEach(SettingsTab.Tier.allCases, id: \.self) { tier in
-                    let tabs = SettingsTab.all.filter { $0.tier == tier && (session.isAdmin || !$0.adminOnly) }
-                    Section(tier.title) {
-                        ForEach(tabs) { tab in
-                            NavigationLink { tab.destination } label: {
-                                row(tab.title, symbol: tab.symbol, color: tab.color, brand: tab.brand) {
-                                    if tab.adminOnly { Text("Admin").font(.caption).foregroundStyle(Color.sky) }
-                                }
-                            }
-                        }
-                    }
-                    .settingsRow()
-                }
-
-                Section {
-                    Button(role: .destructive) {
-                        player.stop()
-                        session.logout()
-                        dismiss()
-                    } label: {
-                        Text("Se déconnecter").frame(maxWidth: .infinity)
-                    }
-                } footer: {
-                    Text("Platine \(Bundle.main.marketingVersion) · pressé pour DroppedNeedle \(version ?? "…")\n\(session.server)")
-                        .frame(maxWidth: .infinity)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 8)
-                }
-                .settingsRow()
+                tabCards
+                signOut
             }
-            .groupedList()
-            .settingsStyle()
-            .inlineTitle()
             .toolbar {
                 // Sur Mac et iPad, le compte est une page de la fenêtre : rien à fermer.
                 if isPresented {
@@ -124,10 +59,160 @@ struct SettingsView: View {
             } message: {
                 Text(error ?? "")
             }
+            .confirmationDialog(chosen?.name ?? "", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }),
+                                titleVisibility: .visible, presenting: chosen) { account in
+                if account != session.current { Button("Utiliser ce compte") { use(account) } }
+                Button("Se déconnecter", role: .destructive) { remove(account) }
+            }
             // Recharger au retour d'un service relié ou d'un nom changé.
             .onAppear { Task { await load() } }
+            // Et après un changement de compte : tout ce qui est affiché est à l'autre.
+            .onChange(of: session.current?.id) { _, id in if id != nil { Task { await load() } } }
             .refreshable { await load() }
         }
+    }
+
+    // MARK: Cartes
+
+    private var myAccount: some View {
+        SettingsCard("Mon compte") {
+            Button { newName = profile?.displayName ?? ""; renaming = true } label: {
+                cardRow { row("Nom affiché", symbol: "person.text.rectangle", color: .sky.mix(with: .blue, by: 0.4)) {
+                    Text(profile?.displayName ?? "…").foregroundStyle(.secondary)
+                } }
+            }
+            .buttonStyle(.plain).pointer()
+            if let email = profile?.email {
+                rowDivider
+                cardRow { row("E-mail", symbol: "envelope.fill", color: .blue) {
+                    Text(email).foregroundStyle(.secondary).oneLine().truncationMode(.middle)
+                } }
+            }
+            rowDivider
+            cardLink { AccountSecurityView() } label: {
+                row("Mot de passe et sessions", symbol: "key.fill", color: .gray) { EmptyView() }
+            }
+        }
+    }
+
+    @ViewBuilder private var connectionsCard: some View {
+        if !connections.isEmpty {
+            SettingsCard("Services connectés") {
+                ForEach(Array(connections.enumerated()), id: \.element.id) { index, connection in
+                    if index > 0 { rowDivider }
+                    cardLink { ConnectionView(service: connection.service) } label: {
+                        row(Service.name(connection.service), symbol: Service.symbol(connection.service),
+                            color: Service.color(connection.service), brand: connection.service) {
+                            if connection.enabled {
+                                HStack(spacing: 6) {
+                                    Text(connection.username ?? "").foregroundStyle(.secondary)
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.sage)
+                                }
+                            } else {
+                                Text("Connecter").sageText()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var tabCards: some View {
+        ForEach(SettingsTab.Tier.allCases, id: \.self) { tier in
+            let tabs = SettingsTab.all.filter { $0.tier == tier && (session.isAdmin || !$0.adminOnly) }
+            SettingsCard(tier.title) {
+                ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
+                    if index > 0 { rowDivider }
+                    cardLink { tab.destination } label: {
+                        row(tab.title, symbol: tab.symbol, color: tab.color, brand: tab.brand) {
+                            if tab.adminOnly { Text("Admin").font(.caption).foregroundStyle(Color.sky) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var signOut: some View {
+        VStack(spacing: 12) {
+            Button(role: .destructive) { logout() } label: {
+                Text("Se déconnecter").foregroundStyle(.red)
+                    .frame(maxWidth: .infinity).padding(.vertical, 14)
+                    .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 16))
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain).pointer()
+            Text("Platine \(Bundle.main.marketingVersion) · pressé pour DroppedNeedle \(version ?? "…")\n\(session.server)")
+                .font(.footnote).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    // MARK: Comptes
+
+    /// Le serveur sans « https:// », sous le nom.
+    private func host(_ account: Account) -> String { URL(string: account.server)?.host() ?? account.server }
+
+    /// Les comptes en médaillons, comme sur Apple TV : un clic passe sur ce compte.
+    private var profiles: some View {
+        ProfileStrip { side in
+            ForEach(session.accounts) { account in
+                Button { if account != session.current { use(account) } } label: {
+                    ProfileBubble(name: account.name, caption: host(account), current: account == session.current,
+                                  side: side)
+                }
+                // Pas de verre ici : la molette du Mac plante sur du verre interactif dans un défilé horizontal.
+                .buttonStyle(.plain).pointer()
+            }
+            Button { add() } label: {
+                ProfileBubble(name: "Ajouter", symbol: "plus", side: side)
+            }
+            .buttonStyle(.plain).pointer()
+            .accessibilityLabel("Ajouter un compte")
+        }
+    }
+
+    /// Une ligne par compte, et son menu « ••• ».
+    private var accountRows: some View {
+        ForEach(Array(session.accounts.enumerated()), id: \.element.id) { index, account in
+            AccountRow(account.name, subtitle: host(account), current: account == session.current ? "Compte en cours" : nil,
+                       showsDivider: index < session.accounts.count - 1) { side in
+                ProfileInitials(name: account.name, side: side)
+            } actions: {
+                #if os(tvOS)
+                Button { chosen = account } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("Options de \(account.name)")
+                #else
+                if account != session.current { Button("Utiliser ce compte", systemImage: "person.crop.circle") { use(account) } }
+                Button("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { remove(account) }
+                #endif
+            }
+        }
+    }
+
+    private var serverRow: some View {
+        @Bindable var session = session
+        return ServerField("DroppedNeedle", prompt: "https://", text: $session.server)
+    }
+
+    private func use(_ account: Account) {
+        session.use(account)
+    }
+
+    private func add() {
+        session.addAccount()
+        dismiss()
+    }
+
+    private func remove(_ account: Account) {
+        if account == session.current { logout() } else { session.remove(account) }
+    }
+
+    private func logout() {
+        session.logout()
+        dismiss()
     }
 
     // MARK: En-tête
@@ -145,7 +230,7 @@ struct SettingsView: View {
             badge
             #else
             PhotosPicker(selection: $photo, matching: .images) { badge }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).pointer()
             .accessibilityLabel("Changer la photo de profil")
             .onChange(of: photo) { _, item in if let item { upload(item) } }
             #endif
@@ -180,32 +265,30 @@ struct SettingsView: View {
     // MARK: Écoute
 
     private var listening: some View {
-        Section {
-            Toggle(isOn: binding(\.scrobbleToListenbrainz)) {
-                row("Scrobbler vers ListenBrainz", symbol: "waveform", color: .orange, brand: "listenbrainz") { EmptyView() }
-            }
-            Toggle(isOn: binding(\.scrobbleToLastfm)) {
-                row("Scrobbler vers Last.fm", symbol: "dot.radiowaves.left.and.right", color: .red, brand: "lastfm") { EmptyView() }
-            }
-            Picker(selection: binding(\.primaryMusicSource)) {
-                Text("ListenBrainz").tag("listenbrainz")
-                Text("Last.fm").tag("lastfm")
-            } label: {
-                row("Recommandations", symbol: "sparkles", color: .purple) { EmptyView() }
-            }
-            Picker(selection: binding(\.nowPlayingVisibility)) {
-                Text("Tout").tag("full")
-                Text("L'album seul").tag("track_hidden")
-                Text("Rien").tag("offline")
-            } label: {
-                row("Ce que les autres voient", symbol: "eye.fill", color: .teal) { EmptyView() }
-            }
-        } header: {
-            Text("Écoute")
-        } footer: {
-            Text("Ce que tu poses sur la platine s'affiche aussi sur le web, parmi les sessions en cours.")
+        SettingsCard("Écoute", footer: "Ce que tu poses sur la platine s'affiche aussi sur le web, parmi les sessions en cours.") {
+            cardRow { row("Scrobbler vers ListenBrainz", symbol: "waveform", color: .orange, brand: "listenbrainz") {
+                toggle("Scrobbler vers ListenBrainz", binding(\.scrobbleToListenbrainz))
+            } }
+            rowDivider
+            cardRow { row("Scrobbler vers Last.fm", symbol: "dot.radiowaves.left.and.right", color: .red, brand: "lastfm") {
+                toggle("Scrobbler vers Last.fm", binding(\.scrobbleToLastfm))
+            } }
+            rowDivider
+            cardRow { row("Recommandations", symbol: "sparkles", color: .purple) {
+                menuPicker("Recommandations", binding(\.primaryMusicSource)) {
+                    Text("ListenBrainz").tag("listenbrainz")
+                    Text("Last.fm").tag("lastfm")
+                }
+            } }
+            rowDivider
+            cardRow { row("Ce que les autres voient", symbol: "eye.fill", color: .teal) {
+                menuPicker("Ce que les autres voient", binding(\.nowPlayingVisibility)) {
+                    Text("Tout").tag("full")
+                    Text("L'album seul").tag("track_hidden")
+                    Text("Rien").tag("offline")
+                }
+            } }
         }
-        .settingsRow()
         .onChange(of: preferences) { old, new in
             guard let old, let new, old != new else { return }
             Task {
@@ -215,6 +298,25 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    /// Un interrupteur au bord droit, aussi sur Mac (Catalyst en ferait une case à cocher à gauche).
+    private func toggle(_ title: String, _ isOn: Binding<Bool>) -> some View {
+        Toggle(title, isOn: isOn)
+            .labelsHidden()
+            #if !os(tvOS)
+            .toggleStyle(.switch)
+            #endif
+            .pointer()
+    }
+
+    /// Un choix en menu, à droite, à sa taille : sur Mac, sinon, une barre grise sur toute la largeur.
+    private func menuPicker(_ title: String, _ selection: Binding<String>, @ViewBuilder options: () -> some View) -> some View {
+        Picker(title, selection: selection, content: options)
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .fixedSize()
+            .pointer()
     }
 
     private func binding<Value>(_ key: WritableKeyPath<ListeningPreferences, Value>) -> Binding<Value> {
@@ -238,11 +340,36 @@ struct SettingsView: View {
         }
     }
 
+    /// Les marges d'une ligne de carte.
+    private func cardRow(@ViewBuilder _ content: () -> some View) -> some View {
+        content().padding(.horizontal, 16).padding(.vertical, 10).contentShape(.rect)
+    }
+
+    /// Une ligne qui ouvre une page, son chevron au bout.
+    private func cardLink(@ViewBuilder _ destination: () -> some View,
+                          @ViewBuilder label: () -> some View) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            cardRow {
+                HStack(spacing: 8) {
+                    label()
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+            }
+        }
+        .buttonStyle(.plain).pointer()
+    }
+
+    /// Le trait entre deux lignes, après la pastille.
+    private var rowDivider: some View { Divider().padding(.leading, 58) }
+
     // MARK: Chargement
 
     #if !os(tvOS)
     /// La photo est réduite à 512 px en JPEG : le serveur refuse au-delà de 5 Mo.
     private func upload(_ item: PhotosPickerItem) {
+        let summary = NavigationSummary.shared
         uploading = true
         Task {
             defer { uploading = false; photo = nil }
@@ -259,6 +386,7 @@ struct SettingsView: View {
                     "content_type": .string("image/jpeg"), "image_base64": .string(jpeg.base64EncodedString()),
                 ]))
                 profile = try? await client.profile()
+                summary.profileChanged(profile, avatar: true)
                 avatarVersion += 1
             } catch {
                 self.error = error.localizedDescription
@@ -271,10 +399,13 @@ struct SettingsView: View {
     private func rename() {
         let name = newName.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty, name != profile?.displayName else { return }
+        let summary = NavigationSummary.shared
         Task {
             do {
                 _ = try await client.rename(to: name)
                 profile = try? await client.profile()
+                guard summary === NavigationSummary.shared else { return }
+                summary.profileChanged(profile)
                 await session.refreshUser()
             } catch {
                 self.error = error.localizedDescription

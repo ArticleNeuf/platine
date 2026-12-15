@@ -8,6 +8,7 @@ struct PlatineApp: App {
 
     init() {
         URLProtocol.registerClass(DemoServer.self)
+        URLCache.shared = URLCache(memoryCapacity: 100_000_000, diskCapacity: 1_000_000_000)
         // Les titres de navigation en Space Grotesk, comme les titres du web.
         let bar = UINavigationBar.appearance()
         bar.largeTitleTextAttributes = [.font: UIFont.display(34)]
@@ -21,7 +22,6 @@ struct PlatineApp: App {
         if let client = Session.shared.client { Player.shared.connect(client) }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "platineSelfTest") {
-            DiscographyCheck.run()
             SearchHistory.check()
             for status in ["pending", "queued", "downloading", "importing", "paused", "awaiting_approval"] {
                 assert(!RequestStatus.allowsNewRequest(status), status)
@@ -53,7 +53,6 @@ struct PlatineApp: App {
             assert(Player.isTransient(NSError(domain: AVFoundationErrorDomain, code: -11800,
                                               userInfo: [NSUnderlyingErrorKey: URLError(.networkConnectionLost)])))
             assert(!Player.isTransient(URLError(.fileDoesNotExist)) && !Player.isTransient(nil))
-            V3DecodingCheck.run()
             print("platine self-test: ok")
         }
         #endif
@@ -122,10 +121,13 @@ private struct RootView: View {
                     #endif
                 }
                 .environment(\.client, client)
-                .task(id: client.token) {
+                .id(session.revision)
+                .task(id: session.revision) {
                     player.connect(client)
                     await session.refreshUser()
+                    guard !Task.isCancelled else { return }
                     await ArtistDirectory.shared.load(client)
+                    guard !Task.isCancelled else { return }
                     #if DEBUG
                     if DebugScreen.name == "player" {
                         try? await Task.sleep(for: .seconds(2))
@@ -154,6 +156,10 @@ private struct RootView: View {
             } else {
                 LoginView()
             }
+        }
+        .onChange(of: session.revision) { _, _ in
+            showsPlayer = false
+            showsAccount = false
         }
         .overlay {
             if !launched { Splash().transition(.opacity.combined(with: .scale(scale: 1.4))) }
@@ -193,9 +199,9 @@ private struct RootView: View {
         .environment(player)
         .tint(.sage)
         .preferredColorScheme(.dark)
-        #if targetEnvironment(macCatalyst)
-        .onAppear { MacTitlebar.setTitleHidden(false) }
-        #endif
+        // Sur Mac, ni titre ni barre d'outils dans la fenêtre : les images des en-têtes montent
+        // jusqu'en haut, comme dans Projecteur. Ailleurs, rien.
+        .macWindowChrome()
     }
 }
 

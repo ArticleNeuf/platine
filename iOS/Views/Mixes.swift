@@ -239,7 +239,8 @@ struct GenreView: View {
                     }
                     .buttonStyle(.glassProminent)
                     .controlSize(.large)
-                    .disabled(owned.isEmpty || mixing)
+                    .pointer()
+                    .clickDisabled(owned.isEmpty || mixing)
                     .padding(.horizontal)
 
                     albums("Dans ta discothèque", genre.library?.albums)
@@ -305,7 +306,8 @@ struct WeeklyView: View {
                 }
                 .buttonStyle(.glassProminent)
                 .controlSize(.large)
-                .disabled(resolving)
+                .pointer()
+                .clickDisabled(resolving)
                 if missing {
                     Text("Aucun de ces morceaux n'est encore dans ta discothèque.")
                         .font(.footnote).foregroundStyle(.yellow)
@@ -324,6 +326,7 @@ struct WeeklyView: View {
                                                      artistName: track.artistName, artistMbid: track.artistMbid,
                                                      year: nil, trackCount: nil, primaryFormat: nil,
                                                      coverUrl: track.coverUrl)) { row }
+                        .pointer()
                         .listRowBackground(Color.clear)
                 } else {
                     row
@@ -381,6 +384,7 @@ struct DiscoverSectionView: View {
                 }
                 .buttonStyle(.glass)
                 .controlSize(.large)
+                .pointer()
                 .padding([.horizontal, .top])
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: section.type == "artists" ? 110 : 150), spacing: 16)], spacing: 20) {
@@ -425,6 +429,7 @@ struct PlaylistDiscoveryView: View {
                             }
                         }
                     }
+                    .pointer()
                     .listRowBackground(Color.clear)
                     .macRowSpacing()
                 }

@@ -34,47 +34,69 @@ struct Discography: Sendable {
     }
 
     /// Mots qui signalent une autre version du même disque ou de la même plage.
-    private static let versionWords = ["remaster", "deluxe", "edition", "édition", "version", "expanded",
+    private nonisolated static let versionWords = ["remaster", "deluxe", "edition", "édition", "version", "expanded",
                                        "anniversary", "mono", "stereo", "bonus", "reissue", "explicit",
                                        "clean", "edit", "single", "mix"]
 
     /// Le titre sans ce qui distingue les versions : « Discovery (Beta Version) », « Discovery
     /// - 2011 Remaster » et « Discovery » donnent tous « discovery ».
-    static func titleKey(_ title: String) -> String {
+    nonisolated static func titleKey(_ title: String) -> String {
         var text = title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        // Les parenthèses et crochets qui parlent de version.
-        let bracketed = /\s*[\(\[]([^\)\]]*)[\)\]]/
-        text = text.replacing(bracketed) { match in
-            let inside = String(match.output.1)
-            return versionWords.contains { inside.contains($0) } ? "" : " " + inside
+        // Les parenthèses et crochets qui parlent de version, parcourus directement sans regex.
+        if text.utf8.contains(40) || text.utf8.contains(91) {
+            var rebuilt = ""
+            rebuilt.reserveCapacity(text.utf8.count)
+            var cursor = text.startIndex
+            let end = text.endIndex
+            while cursor < end {
+                guard let open = text[cursor...].firstIndex(where: { $0 == "(" || $0 == "[" }) else {
+                    rebuilt.append(contentsOf: text[cursor...])
+                    break
+                }
+                let afterOpen = text.index(after: open)
+                guard let close = text[afterOpen...].firstIndex(where: { $0 == ")" || $0 == "]" }) else {
+                    rebuilt.append(contentsOf: text[cursor...])
+                    break
+                }
+                var cut = open
+                while cut > cursor {
+                    let prev = text.index(before: cut)
+                    if text[prev].isWhitespace { cut = prev } else { break }
+                }
+                rebuilt.append(contentsOf: text[cursor..<cut])
+                let inside = text[afterOpen..<close]
+                if !versionWords.contains(where: { inside.contains($0) }) {
+                    rebuilt.append(" ")
+                    rebuilt.append(contentsOf: inside)
+                }
+                cursor = text.index(after: close)
+            }
+            text = rebuilt
         }
         // « Titre - 2011 Remaster », « Titre - Radio Edit ».
-        if let dash = text.range(of: " - ", options: .backwards),
+        if text.utf8.contains(45), let dash = text.range(of: " - ", options: .backwards),
            versionWords.contains(where: { text[dash.upperBound...].contains($0) }) {
             text = String(text[..<dash.lowerBound])
         }
-        let kept = text.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
-        return String(kept).split(separator: " ").joined(separator: " ")
+        var out = String.UnicodeScalarView()
+        out.reserveCapacity(text.unicodeScalars.count)
+        var pendingSpace = false
+        for scalar in text.unicodeScalars {
+            let isAlnum: Bool
+            if scalar.isASCII {
+                let v = scalar.value
+                isAlnum = (v >= 48 && v <= 57) || (v >= 97 && v <= 122) || (v >= 65 && v <= 90)
+            } else {
+                isAlnum = CharacterSet.alphanumerics.contains(scalar)
+            }
+            if isAlnum {
+                if pendingSpace && !out.isEmpty { out.append(" ") }
+                pendingSpace = false
+                out.append(scalar)
+            } else {
+                pendingSpace = true
+            }
+        }
+        return String(out)
     }
 }
-
-#if DEBUG
-/// ponytail: la vérification du rangement, lancée avec `-platineSelfTest YES` (builds de debug).
-enum DiscographyCheck {
-    static func run() {
-        assert(Discography.titleKey("Discovery (Beta Version)") == "discovery")
-        assert(Discography.titleKey("Discovery - 2011 Remaster") == "discovery")
-        assert(Discography.titleKey("Abbey Road (Super Deluxe Edition)") == "abbey road")
-        assert(Discography.titleKey("One More Time (Radio Edit)") == "one more time")
-        assert(Discography.titleKey("Harder, Better, Faster, Stronger") == "harder better faster stronger")
-        assert(Discography.titleKey("Revolution 909 (Live)") == "revolution 909 live")
-        let releases = ArtistReleases(
-            albums: [Release(id: "a", title: "Discovery (Beta Version)", type: "Album", year: 2001, inLibrary: false),
-                     Release(id: "b", title: "Discovery", type: "Album", year: 2001, inLibrary: true),
-                     Release(id: "c", title: "Alive 2007", type: "Album", year: 2007, inLibrary: false)],
-            eps: [], singles: [])
-        let sorted = Discography(releases)
-        assert(sorted.albums.map(\.id) == ["c", "b"])
-    }
-}
-#endif

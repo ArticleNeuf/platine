@@ -42,7 +42,7 @@ struct TVLoginView: View {
                 }
                 .disabled(working || username.isEmpty || password.isEmpty)
                 if session.previous != nil {
-                    Button("Annuler") { session.cancelAdding() }.frame(maxWidth: .infinity)
+                    Button("Annuler") { session.cancelAdding() }.frame(maxWidth: .infinity).disabled(working)
                 }
             }
             .frame(width: 700)

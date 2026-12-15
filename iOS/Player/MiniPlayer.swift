@@ -6,31 +6,16 @@ struct MiniPlayer: View {
 
     var body: some View {
         let track = player.current
-        HStack(spacing: 10) {
+        MiniPlayerBar(title: track?.title ?? "Platine à l'arrêt", subtitle: track?.artist, error: player.error,
+                      playing: player.isPlaying, toggle: { player.toggle() }) {
             Cover(path: track?.cover, size: 30, radius: 15)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(track?.title ?? "Platine à l'arrêt")
-                    .font(.subheadline.weight(.medium)).oneLine()
-                if let error = player.error {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(.yellow).oneLine()
-                } else if let track {
-                    Text(track.artist).font(.caption).foregroundStyle(.secondary).oneLine()
-                }
+        } trailing: {
+            Button { player.next() } label: {
+                Image(systemName: "forward.fill").frame(width: 36, height: 36)
             }
-            Spacer(minLength: 0)
-            Button { player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .accessibilityLabel(player.isPlaying ? "Pause" : "Lecture")
-            Button { player.next() } label: { Image(systemName: "forward.fill") }
-                .accessibilityLabel("Suivant")
-                .disabled(track == nil)
+            .accessibilityLabel("Suivant")
+            .pointer()
+            .clickDisabled(track == nil)
         }
-        .font(.title3)
-        .buttonStyle(.plain)
-        .padding(.horizontal, 14)
-        .contentShape(.rect)
     }
 }

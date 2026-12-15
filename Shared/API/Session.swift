@@ -1,3 +1,4 @@
+import Coulisse
 import Foundation
 import Observation
 import Security
@@ -18,6 +19,10 @@ final class Session {
     #endif
 
     private(set) var client: DroppedNeedle?
+    private(set) var revision = UUID()
+    private(set) var current: Account?
+    var searchHistoryKey: String { client?.cache.preferenceKey("searchHistory") ?? "searchHistory.\(revision)" }
+    var listenCountsKey: String { client?.cache.preferenceKey("listenCounts") ?? "listenCounts.\(revision)" }
     /// Le compte connecté ; son rôle ouvre l'administration.
     private(set) var user: User?
     var server: String
@@ -29,20 +34,49 @@ final class Session {
         didSet { Account.saved = accounts }
     }
 
-    /// Le compte en cours, parmi `accounts`. Son serveur est celui du client : `server` est le champ
-    /// des réglages, celui du prochain compte ajouté.
-    var current: Account? {
-        user.map { Account(server: client?.server.absoluteString ?? server, userID: $0.id, name: $0.displayName) }
+    /// L'identité du client change même si l'on revient au profil initial après une bascule.
+    private func activate(_ next: DroppedNeedle?, account: Account?, user: User? = nil) {
+        // Même chemin pour un changement manuel, une réponse 401 et la dernière
+        // déconnexion TV. Dans ce dernier cas, aucun nouveau lecteur ne se connectera.
+        if client != nil, client?.revision != next?.revision { Player.shared.stop() }
+        client?.cache.invalidate()
+        ArtistDirectory.shared.reset()
+        ListenCounts.clearMemory()
+        client = next
+        revision = next?.revision ?? UUID()
+        current = account
+        self.user = user
+        UserDefaults.standard.set(account?.id, forKey: "currentAccount")
+    }
+
+    private func forget(_ account: Account) {
+        Keychain.save(nil, for: account.id)
+        accounts.removeAll { $0 == account }
+        guard let url = URL(string: account.server) else { return }
+        let profile = ProfileCache(server: url, account: account.id)
+        UserDefaults.standard.removeObject(forKey: profile.preferenceKey("searchHistory"))
+        ProfilePreferences.shared.remove(forKey: profile.preferenceKey("listenCounts"))
+        ProfilePreferences.shared.remove(forKey: profile.preferenceKey("listens"))
+        profile.remove()
     }
 
     /// Oublie un compte enregistré ; le compte en cours se déconnecte.
     func remove(_ account: Account) {
         if account == current { return logout() }
-        Keychain.save(nil, for: account.id)
-        accounts.removeAll { $0 == account }
+        if account == previous { previous = nil }
+        forget(account)
     }
 
     init() {
+        // Les anciens historiques ne portent aucune identité de compte.
+        for key in ["listens", "history", "searchHistory", "listenCounts"] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        Task.detached(priority: .utility) {
+            for path in ["api", "covers", "discover.json"] {
+                try? FileManager.default.removeItem(at: URL.cachesDirectory.appending(path: path))
+            }
+        }
         #if DEBUG
         // Pour les tests sur simulateur : un jeton déposé dans Documents/token-import est
         // rangé dans le trousseau puis effacé, sans passer par la saisie au clavier.
@@ -50,31 +84,55 @@ final class Session {
         if let token = try? String(contentsOf: drop, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
            !token.isEmpty {
             Keychain.token = token
+            UserDefaults.standard.removeObject(forKey: "currentAccount")
             try? FileManager.default.removeItem(at: drop)
         }
         #endif
         server = UserDefaults.standard.string(forKey: "server") ?? Self.defaultServer
+        let unique = Account.deduplicated(accounts)
+        if unique.count != accounts.count {
+            accounts = unique
+            Account.saved = unique
+        }
         if let url = URL(string: server), let token = Keychain.token {
-            client = DroppedNeedle(server: url, token: token)
+            let id = UserDefaults.standard.string(forKey: "currentAccount")
+            let account = accounts.first { $0.id == id && $0.server == url.absoluteString }
+            // Une ancienne installation ne connaît pas encore l'identifiant actif. Jusqu'à /me,
+            // elle utilise un cache éphémère au lieu de choisir un profil par défaut.
+            let cache = account.map { ProfileCache(server: url, account: $0.id) } ?? ProfileCache()
+            activate(DroppedNeedle(server: url, token: token, cache: cache), account: account)
         }
     }
 
     func login(username: String, password: String) async throws {
         let text = server.trimmingCharacters(in: .whitespaces)
-        guard let url = text.lowercased() == "demo" ? Demo.server : URL(string: text) else {
+        guard let url = text.lowercased() == "demo" ? Demo.server : LibraryPath.server(text) else {
             throw URLError(.badURL)
         }
+        let initial = revision
         let auth = try await DroppedNeedle(server: url).login(username: username, password: password)
+        guard initial == revision, !Task.isCancelled else { throw CancellationError() }
         guard let token = auth.token else { throw DroppedNeedle.Failure.status(0, "Le serveur n'a pas renvoyé de jeton.") }
         UserDefaults.standard.set(url.absoluteString, forKey: "server")
         Keychain.token = token
-        client = DroppedNeedle(server: url, token: token)
-        user = auth.user
+        let account = Account(server: url.absoluteString, userID: auth.user.id, name: auth.user.displayName)
+        let cache = ProfileCache(server: url, account: account.id)
+        previous = nil
+        activate(DroppedNeedle(server: url, token: token, cache: cache), account: account, user: auth.user)
         remember()
     }
 
     func refreshUser() async {
-        if let me = try? await client?.me() { user = me }
+        guard let client, let me = try? await client.me(), client.revision == revision,
+              !Task.isCancelled else { return }
+        let account = Account(server: client.server.absoluteString, userID: me.id, name: me.displayName)
+        if account != current {
+            let cache = ProfileCache(server: client.server, account: account.id)
+            activate(DroppedNeedle(server: client.server, token: client.token, cache: cache), account: account, user: me)
+        } else {
+            current = account
+            user = me
+        }
         remember()
     }
 
@@ -88,12 +146,12 @@ final class Session {
     /// Passe sur un autre compte enregistré. Ses caches ne doivent pas se mêler à ceux du précédent.
     func use(_ account: Account) {
         guard let token = Keychain.load(account.id), let url = URL(string: account.server) else { return }
-        clearCaches()
         server = account.server
         UserDefaults.standard.set(account.server, forKey: "server")
         Keychain.token = token
-        user = nil
-        client = DroppedNeedle(server: url, token: token)
+        previous = nil
+        let cache = ProfileCache(server: url, account: account.id)
+        activate(DroppedNeedle(server: url, token: token, cache: cache), account: account)
     }
 
     /// Le compte quitté pour en ajouter un : « Annuler » y revient.
@@ -107,48 +165,33 @@ final class Session {
     /// Ajouter un compte : l'écran de connexion, les comptes enregistrés restent.
     func addAccount() {
         previous = current
-        clearCaches()
-        client = nil
-        user = nil
+        activate(nil, account: nil)
     }
 
-    /// Oublie le compte en cours ; s'il en reste un autre, on passe dessus.
+    /// En cas de 401 le transport a déjà fermé cette session. Une réponse
+    /// tardive, même positive, ne concerne jamais le compte devenu actif.
+    func logoutAll(using client: DroppedNeedle) async throws {
+        guard revision == client.revision, !Task.isCancelled else { throw CancellationError() }
+        _ = try await client.json("POST", "/auth/logout-all")
+        logout(ifCurrent: client.revision)
+    }
+
+    /// Une réponse d'une ancienne connexion ne doit pas déconnecter le nouveau profil.
+    func logout(ifCurrent origin: UUID) {
+        guard origin == revision, !Task.isCancelled else { return }
+        logout()
+    }
+
+    /// Oublie le compte en cours. Les autres comptes gardent leurs données locales.
     func logout() {
-        if let account = current {
-            Keychain.save(nil, for: account.id)
-            accounts.removeAll { $0 == account }
-        }
+        let removed = current
+        previous = nil
         Keychain.token = nil
-        clearCaches()
-        client = nil
-        user = nil
+        activate(nil, account: nil)
+        if let removed { forget(removed) }
         if let next = accounts.first { use(next) }
     }
 
-    private func clearCaches() {
-        try? FileManager.default.removeItem(at: DroppedNeedle.discoverCache)
-        try? FileManager.default.removeItem(at: Cover.folder)
-        try? FileManager.default.removeItem(at: DroppedNeedle.responses)
-        // Ses recherches ne doivent pas rester pour le compte suivant.
-        UserDefaults.standard.removeObject(forKey: "searchHistory")
-        UserDefaults.standard.removeObject(forKey: "listenCounts")
-    }
-}
-
-/// Un compte enregistré : son serveur et qui. Le jeton est dans le trousseau, sous `id`.
-struct Account: Codable, Hashable, Identifiable {
-    let server: String
-    let userID: String
-    var name: String
-
-    var id: String { server + "|" + userID }
-    static func == (a: Account, b: Account) -> Bool { a.id == b.id }
-    func hash(into hasher: inout Hasher) { hasher.combine(id) }
-
-    static var saved: [Account] {
-        get { UserDefaults.standard.data(forKey: "accounts").flatMap { try? JSONDecoder().decode([Account].self, from: $0) } ?? [] }
-        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "accounts") }
-    }
 }
 
 /// Le jeton de DroppedNeedle, seul secret de l'app.

@@ -8,12 +8,14 @@ struct AlbumView: View {
     @Environment(\.client) private var client
     @Environment(Player.self) private var player
     @State private var tracks: [Track] = []
+    @State private var cachedEntries: [AlbumTrackEntry] = []
     @State private var tint = Color.base300
     @State private var error: String?
     @State private var loaded = false
     /// Les plages du catalogue, quand l'album n'est pas dans les bacs.
     @State private var catalog: CatalogTracks?
     @State private var catalogLoaded = false
+    @Environment(\.scenePhase) private var phase
     /// L'album sur MusicBrainz, quand la page s'ouvre avec l'identifiant de la discothèque.
     @State private var catalogMatch: String?
     /// La fiche du catalogue : date, label, pays, verso…
@@ -43,37 +45,11 @@ struct AlbumView: View {
     private var catalogID: String { catalogMatch ?? album.releaseGroupMbid ?? album.musicbrainzId }
     private var source: PlaySource { album.source }
 
-    /// Une ligne de l'album : une plage qu'on a, ou une plage du catalogue qui manque.
-    private enum Entry: Identifiable {
-        case owned(Track, number: Int)
-        case missing(CatalogTrack)
-
-        var id: String {
-            switch self {
-            case let .owned(track, _): "owned-\(track.id)"
-            case let .missing(track): "missing-\(track.id)"
-            }
-        }
+    private func rebuildEntries() {
+        cachedEntries = AlbumTrackEntry.ordered(tracks, catalog: catalog?.tracks)
     }
 
-    /// Les plages dans l'ordre du catalogue quand il en connaît plus qu'on n'en a ; celles qui
-    /// manquent restent visibles, à demander. Rapprochées par titre : le serveur ne relie pas les deux.
-    private var entries: [Entry] {
-        guard let catalog, catalog.tracks.count > tracks.count else {
-            return tracks.enumerated().map { .owned($1, number: $0 + 1) }
-        }
-        var left = tracks.map { (track: $0, key: Discography.titleKey($0.title)) }
-        var rows = catalog.tracks.sorted { ($0.discNumber ?? 1, $0.position) < ($1.discNumber ?? 1, $1.position) }
-            .map { item -> Entry in
-                let key = Discography.titleKey(item.title)
-                guard let index = left.firstIndex(where: { $0.key == key }) else { return .missing(item) }
-                return .owned(left.remove(at: index).track, number: item.position)
-            }
-        rows += left.map { .owned($0.track, number: tracks.firstIndex(of: $0.track).map { $0 + 1 } ?? 0) }
-        return rows
-    }
-
-    private var missingCount: Int { tracks.isEmpty ? 0 : max((catalog?.tracks.count ?? 0) - tracks.count, 0) }
+    private var missingCount: Int { tracks.isEmpty ? 0 : max(cachedEntries.count - tracks.count, 0) }
 
     /// Les plages, ce qu'il faut pour les demander, puis le bas de page.
     @ViewBuilder private var rows: some View {
@@ -83,7 +59,7 @@ struct AlbumView: View {
             SkeletonRows(count: min(album.trackCount ?? 10, 20), side: nil, color: .white.opacity(0.12))
         }
 
-        ForEach(entries) { entry in
+        ForEach(cachedEntries) { entry in
             switch entry {
             case let .owned(track, number):
                 TrackRow(track: track, leading: String(number)) {
@@ -129,7 +105,7 @@ struct AlbumView: View {
                 NavigationLink(value: artist) { Label("Voir l'artiste", systemImage: "music.microphone") }
             }
         } rows: {
-            ForEach(entries) { entry in
+            ForEach(cachedEntries) { entry in
                 switch entry {
                 case let .owned(track, number):
                     TVTrackRow(number: String(number), title: track.title, playing: player.current?.id == track.id) {
@@ -199,7 +175,7 @@ struct AlbumView: View {
                     Button { player.play(tracks.shuffled(), source: source, using: client) } label: {
                         Image(systemName: "shuffle").frame(width: 30 * TV.scale, height: 30 * TV.scale)
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.glass).pointer()
                     .buttonBorderShape(.circle)
                     .accessibilityLabel("Aléatoire")
 
@@ -208,18 +184,18 @@ struct AlbumView: View {
                             .font(.headline)
                             .frame(width: 140 * TV.scale, height: 30 * TV.scale)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.glassProminent).pointer()
                     .tint(.white)
                     .foregroundStyle(.black)
 
                     Button { player.playNext(tracks, using: client) } label: {
                         Image(systemName: "text.line.first.and.arrowtriangle.forward").frame(width: 30 * TV.scale, height: 30 * TV.scale)
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.glass).pointer()
                     .buttonBorderShape(.circle)
                     .accessibilityLabel("Lire ensuite")
                 }
-                .disabled(tracks.isEmpty)
+                .clickDisabled(tracks.isEmpty)
                 .padding(.top, 14)
 
             }
@@ -252,32 +228,40 @@ struct AlbumView: View {
         }
         #endif
         .task {
-            if let path = album.cover, let image = await Cover.load(path, client: client),
-               let color = Cover.tint(of: image) {
+            if let path = album.cover, let color = await Cover.tint(path: path, client: client) {
                 // Assez sombre pour garder le texte blanc lisible.
                 tint = color.mix(with: .black, by: 0.35)
             }
         }
         .task {
+            // Lancer la fiche catalogue en parallèle dès le départ : elle ne dépend pas des plages locales.
+            async let catalogTask: Void = loadCatalog()
             // Les plages gardées sur l'appareil d'abord, puis le serveur.
-            await DroppedNeedle.$fromDisk.withValue(true) { try? await loadTracks() }
-            do {
-                try await loadTracks()
-            } catch {
-                // Un album hors de la discothèque n'a pas de pistes locales : ce n'est pas une erreur.
-                self.error = error.localizedDescription
-            }
+            await CachedLoad.run(fromDisk: {
+                try? await loadTracks()
+            }, refresh: {
+                do {
+                    try await loadTracks()
+                    error = nil
+                } catch {
+                    if !Task.isCancelled { self.error = error.localizedDescription }
+                }
+            })
+            guard !Task.isCancelled else { return }
             loaded = true
             if tracks.isEmpty {
                 async let requests: Void = refreshRequests(firstTime: true)
-                async let catalog: Void = loadCatalog()
-                _ = await (requests, catalog)
+                _ = await (requests, catalogTask)
             } else {
                 // Un disque complet n'a besoin ni des demandes ni de leur suivi.
-                await loadCatalog()
+                await catalogTask
                 if missingCount > 0 { await refreshRequests(firstTime: true) }
             }
+            guard !Task.isCancelled else { return }
             catalogLoaded = true
+        }
+        .task(id: phase == .active && catalogLoaded) {
+            guard phase == .active, catalogLoaded else { return }
             // Suit les demandes tant que la page est ouverte, et affiche les plages dès leur arrivée.
             while !Task.isCancelled, tracks.isEmpty || missingCount > 0 {
                 try? await Task.sleep(for: .seconds(albumRequested ? 3 : 20))
@@ -371,6 +355,7 @@ struct AlbumView: View {
             catalogMatch = id
             info = found
             catalog = found.catalog
+            rebuildEntries()
             return
         }
         let (title, artist) = (Discography.titleKey(album.name), Discography.titleKey(album.artistName))
@@ -380,15 +365,19 @@ struct AlbumView: View {
         catalogMatch = match.musicbrainzId
         info = try? await client.albumInfo(match.musicbrainzId)
         catalog = info?.catalog
+        rebuildEntries()
     }
 
     private func loadTracks() async throws {
         #if DEBUG
         if DebugScreen.slow { try? await Task.sleep(for: .seconds(30)) }
         #endif
-        tracks = try await client.tracks(of: album.musicbrainzId)
+        let found = try await client.tracks(of: album.musicbrainzId)
             .sorted { ($0.discNumber ?? 1, $0.trackNumber) < ($1.discNumber ?? 1, $1.trackNumber) }
             .map { $0.track(in: album) }
+        try Task.checkCancellation()
+        tracks = found
+        rebuildEntries()
     }
 
     /// Le serveur ne relie pas une plage à son album : ne pas proposer ce qui est déjà en cours.
@@ -399,7 +388,7 @@ struct AlbumView: View {
         async let pastList = try? client.requestHistory(pageSize: 100).items
         let (active, past) = await (activeList, pastList)
         // Sans réponse, on garde ce qu'on sait : `requestsKnown` reste faux et rien n'est proposé.
-        guard let active, let past else { return }
+        guard let active, let past, !Task.isCancelled, client.cache.isValid else { return }
         let wasRunning = albumRequest != nil || albumHeld != nil
         albumRequest = active.first { $0.requestKind != "track" && $0.musicbrainzId == catalogID }
         let record = past.first { $0.requestKind != "track" && $0.musicbrainzId == catalogID }?.status
@@ -444,6 +433,7 @@ struct AlbumView: View {
                         Button("Voir mes demandes") { showsRequests = true }
                             .font(.caption)
                             .buttonStyle(.borderless)
+                            .pointer()
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -492,6 +482,7 @@ struct AlbumView: View {
             if let artist = ArtistDirectory.shared.ref(id: album.artistMbid, named: album.artistName) {
                 NavigationLink(value: artist) { name }
                     .navigationLinkIndicatorVisibility(.hidden)
+                    .pointer()
             } else {
                 name
             }
@@ -545,21 +536,21 @@ struct TrackRequestButton: View {
         Group {
             switch state {
             case .idle:
-                Button { send() } label: { Image(systemName: "plus.circle") }
+                Button { send() } label: { Image(systemName: "plus.circle") }.pointer()
                     .accessibilityLabel("Demander cette plage")
             case .sending:
                 ProgressView()
             case .waiting:
-                Button(action: openRequests) { Image(systemName: "hourglass").foregroundStyle(.yellow) }
+                Button(action: openRequests) { Image(systemName: "hourglass").foregroundStyle(.yellow) }.pointer()
                     .accessibilityLabel("En attente de validation, ouvrir les demandes")
             case .queued:
-                Button(action: openRequests) { Image(systemName: "clock.badge.checkmark").foregroundStyle(Color.sage) }
+                Button(action: openRequests) { Image(systemName: "clock.badge.checkmark").foregroundStyle(Color.sage) }.pointer()
                     .accessibilityLabel("Demandée, ouvrir les demandes")
             case .owned:
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.sage)
                     .accessibilityLabel("Déjà dans les bacs")
             case .failed:
-                Button { send() } label: { Image(systemName: "exclamationmark.triangle") }
+                Button { send() } label: { Image(systemName: "exclamationmark.triangle") }.pointer()
                     .foregroundStyle(.red)
                     .accessibilityLabel("Échec, réessayer")
             }

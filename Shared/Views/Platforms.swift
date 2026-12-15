@@ -2,15 +2,6 @@ import SwiftUI
 
 // Les vues de l'iPhone tournent aussi sur l'Apple TV : ce que tvOS n'a pas devient sans effet.
 extension View {
-    /// Une ligne de liste sans trait (tvOS n'en dessine pas).
-    func noRowSeparator() -> some View {
-        #if os(tvOS)
-        self
-        #else
-        listRowSeparator(.hidden)
-        #endif
-    }
-
     /// Le titre en petit dans la barre (tvOS n'a pas de barre de titre).
     func inlineTitle() -> some View {
         #if os(tvOS)
@@ -115,21 +106,10 @@ struct EditButton: View {
 
 // ponytail: pas de presse-papiers sur l'Apple TV ; « Copier » n'y fait rien. Masquer ces boutons si ça gêne.
 final class UIPasteboard {
-    nonisolated(unsafe) static let general = UIPasteboard()
+    static let general = UIPasteboard()
     var string: String?
 }
 #endif
-
-extension View {
-    /// Les actions d'une ligne : au balayage sur l'iPhone, à l'appui long sur l'Apple TV.
-    func rowActions(@ViewBuilder _ actions: () -> some View) -> some View {
-        #if os(tvOS)
-        contextMenu { actions() }
-        #else
-        swipeActions(content: actions)
-        #endif
-    }
-}
 
 /// L'échelle de la télé : les pages de l'iPhone y gardent leurs proportions, avec les polices
 /// du système déjà plus grandes sur tvOS.
@@ -157,22 +137,13 @@ extension CGFloat: TVScalable { var tvScaled: CGFloat { self * TV.scale } }
 extension Optional: TVScalable where Wrapped == CGFloat { var tvScaled: CGFloat? { map { $0 * TV.scale } } }
 
 extension View {
-    /// Une carte (pochette, médaillon) : sur Apple TV, elle grandit sous le focus comme dans
-    /// Projecteur, sans le plateau blanc de tvOS qui débordait sur les voisines.
-    func cardButton() -> some View {
-        #if os(tvOS)
-        buttonStyle(FocusLiftStyle())
-        #else
-        buttonStyle(.plain)
-        #endif
-    }
-
-    /// Une ligne (une plage, un concert) : sur Apple TV, un voile clair dans ses propres limites.
+    /// Une ligne (une plage, un concert) : sur Apple TV, un voile clair dans ses propres limites ;
+    /// sur Mac, la main au survol.
     func rowButton() -> some View {
         #if os(tvOS)
         buttonStyle(RowFocusStyle())
         #else
-        buttonStyle(.plain)
+        buttonStyle(.plain).pointer()
         #endif
     }
 }

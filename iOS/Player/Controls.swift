@@ -3,6 +3,25 @@ import Combine
 import MediaPlayer
 import SwiftUI
 
+/// Commandes du menu du morceau sur iPhone, iPad et Mac.
+struct PlaybackMenuActions: View {
+    @Environment(Player.self) private var player
+    let open: (Route?) -> Void
+
+    var body: some View {
+        if let route = player.current?.albumRoute {
+            Button("Aller à l'album", systemImage: "square.stack") { open(route) }
+        }
+        if let route = player.current?.artistRoute {
+            Button("Aller à l'artiste", systemImage: "music.microphone") { open(route) }
+        }
+        Button("Mélanger la pile", systemImage: "shuffle") { player.shuffleUpcoming() }
+            .disabled(player.upcoming.count < 2)
+        Button("Vider la pile", systemImage: "text.badge.minus", role: .destructive) { player.clearUpcoming() }
+            .disabled(player.upcoming.isEmpty)
+    }
+}
+
 /// La barre de lecture fine de Musique : sans curseur, elle s'épaissit sous le doigt.
 struct Scrubber: View {
     let elapsed: Double
@@ -13,8 +32,7 @@ struct Scrubber: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let total = max(duration, 1)
-            let progress = min(max((scrubbing ?? elapsed) / total, 0), 1)
+            let progress = PlaybackProgress.fraction(at: scrubbing ?? elapsed, duration: duration)
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.2))
                 Capsule().fill(.white.opacity(scrubbing == nil ? 0.6 : 0.9))
@@ -26,7 +44,7 @@ struct Scrubber: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { drag in
-                        scrubbing = min(max(drag.location.x / geometry.size.width, 0), 1) * total
+                        scrubbing = PlaybackProgress.position(x: drag.location.x, width: geometry.size.width, duration: duration)
                     }
                     .onEnded { _ in
                         if let scrubbing { seek(scrubbing) }
@@ -40,7 +58,8 @@ struct Scrubber: View {
         .accessibilityLabel("Position")
         .accessibilityValue(clock(elapsed))
         .accessibilityAdjustableAction { direction in
-            seek(elapsed + (direction == .increment ? 15 : -15))
+            guard duration.isFinite, duration > 0 else { return }
+            seek(min(max(elapsed + (direction == .increment ? 15 : -15), 0), duration))
         }
     }
 }
@@ -116,19 +135,6 @@ private struct HiddenVolumeView: UIViewRepresentable {
     func updateUIView(_ view: MPVolumeView, context: Context) {}
 }
 
-/// Le bouton AirPlay du système.
-struct RoutePicker: UIViewRepresentable {
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
-        view.tintColor = UIColor.white.withAlphaComponent(0.7)
-        view.activeTintColor = UIColor(Color.sage)
-        view.prioritizesVideoDevices = false
-        return view
-    }
-
-    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
-}
-
 /// Sous les commandes, comme dans Musique : « À suivre » quand un disque
 /// tourne (on y saute, on remonte, on retire, on mélange ; quand la pile
 /// s'épuise, le lecteur la complète depuis le bac), et le bac lui-même
@@ -154,14 +160,10 @@ struct QueueSection: View {
                 Button { player.shuffleUpcoming() } label: { Image(systemName: "shuffle") }
                     .buttonStyle(.glass)
                     .accessibilityLabel("Mélanger la pile")
-                    .disabled(upcoming.count < 2)
+                    .clickDisabled(upcoming.count < 2)
                 // Comme dans Musique : rien, toute la pile, puis le morceau seul.
                 Button {
-                    player.repeatMode = switch player.repeatMode {
-                    case .off: .all
-                    case .all: .one
-                    case .one: .off
-                    }
+                    player.cycleRepeat()
                 } label: {
                     Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                         .foregroundStyle(player.repeatMode == .off ? Color.white : Color.base100)
@@ -170,6 +172,7 @@ struct QueueSection: View {
                 .tint(player.repeatMode == .off ? nil : Color.sage)
                 .background(player.repeatMode == .off ? Color.clear : Color.sage, in: .capsule)
                 .accessibilityLabel("Répéter")
+                .pointer()
                 .accessibilityValue(["off": "Non", "all": "La pile", "one": "Ce morceau"][player.repeatMode.rawValue] ?? "")
             }
 
@@ -194,9 +197,17 @@ struct QueueSection: View {
                         ProgressView().frame(maxWidth: .infinity)
                     } else {
                         Text("La pile est vide.").font(.subheadline).foregroundStyle(.white.opacity(0.5))
-                            .onAppear { player.refillIfNeeded() }
                     }
                 }
+                if player.canRetryRefill {
+                    Button("Réessayer de remplir la pile", systemImage: "arrow.clockwise") {
+                        player.refillIfNeeded(manual: true)
+                    }
+                    .font(.subheadline)
+                }
+            }
+            .onChange(of: upcoming.isEmpty, initial: true) { _, empty in
+                if empty { player.refillIfNeeded() }
             }
         }
     }

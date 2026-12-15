@@ -111,6 +111,7 @@ struct HomeView: View {
                                         Spacer()
                                         NavigationLink("Tout voir", value: Route("concerts") { ConcertsView() })
                                             .font(.subheadline).foregroundStyle(.secondary)
+                                            .pointer()
                                     }
                                     ForEach(home.concerts.prefix(3)) { ConcertRow(concert: $0) }
                                 }
@@ -123,6 +124,7 @@ struct HomeView: View {
                             }
                             .buttonStyle(.glass)
                             .controlSize(.large)
+                            .pointer()
                             .padding(.horizontal)
                             #endif
                         }
@@ -133,12 +135,9 @@ struct HomeView: View {
                 .defaultScrollAnchor(DebugScreen.anchor)
             .pageBackground()
             #if targetEnvironment(macCatalyst)
-            // Sur Mac, le bonjour défile avec la page : la barre de l'accueil ne se voit plus. Sans elle,
-            // macOS mettrait la sienne ; les pages poussées gardent leur titre.
-            .navigationTitle(title)
-            .toolbar(removing: .title)
-            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
-            .scrollEdgeEffectHidden(true, for: .top)
+            // Sur Mac, le bonjour défile avec la page : une barre vide et transparente, comme Projecteur.
+            // Page racine : pas de retour flottant ; les pages poussées gardent leur titre.
+            .floatingBack(false)
             #elseif !os(tvOS)
             .underEmptyBar()
             .titleAfterHeader(title, after: 60)
@@ -288,7 +287,7 @@ struct HomeView: View {
                         }
                         .padding(.horizontal)
                     }
-                    .scrollIndicators(.hidden)
+                    .railScroll()
                 }
             }
         }
@@ -331,9 +330,11 @@ struct HomeView: View {
                         Label("Radio", systemImage: "dot.radiowaves.left.and.right")
                     }
                     .buttonStyle(.glass)
+                    .pointer()
                 }
                 Button("Pas pour moi", systemImage: "hand.thumbsdown") { ignore(pick) }
                     .buttonStyle(.glass)
+                    .pointer()
             }
             .font(.subheadline)
         }
@@ -414,13 +415,25 @@ struct HomeView: View {
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             ForEach(genres) { genre in
+                                #if targetEnvironment(macCatalyst)
+                                // Un fond simple, pas du verre : du verre interactif dans un défilement
+                                // horizontal faisait planter le Mac à la molette.
+                                NavigationLink(value: genre.name) {
+                                    Text(genre.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .padding(.horizontal, 14).frame(height: 34)
+                                        .background(Color.white.opacity(0.12), in: .capsule)
+                                }
+                                .buttonStyle(.plain).pointer()
+                                #else
                                 NavigationLink(genre.name, value: genre.name).buttonStyle(.glass)
+                                #endif
                             }
                         }
                         .padding(.horizontal)
                         .padding(.vertical, 2)
                     }
-                    .scrollIndicators(.hidden)
+                    .railScroll()
                 }
             }
             if let genres = discover.genreList?.items, !genres.isEmpty {
@@ -441,7 +454,7 @@ struct HomeView: View {
                         }
                         .padding(.horizontal)
                     }
-                    .scrollIndicators(.hidden)
+                    .railScroll()
                 }
             }
             section("Tendances mondiales", discover.globallyTrending)
@@ -466,8 +479,7 @@ struct HomeView: View {
                     .scrollTargetLayout()
                 }
                 .scrollTargetBehavior(.viewAligned)
-                .scrollIndicators(.hidden)
-                .scrollClipDisabled()
+                .railScroll()
                 .contentMargins(.horizontal, 16, for: .scrollContent)
             } else {
                 ForEach(Array(items.prefix(6).enumerated()), id: \.element.id) { index, _ in
@@ -484,6 +496,8 @@ struct HomeView: View {
         } accessory: {
             if let reason = items[index].reason { ReasonPill(reason: reason) }
         }
+        // La ligne entière se clique : la main sur Mac.
+        .pointer()
     }
 
     /// Une section de `/home` : des albums en pochettes, des artistes en médaillons.
@@ -532,6 +546,7 @@ struct HomeView: View {
     private func seeAll(_ chart: Chart?, _ title: String) -> some View {
         if let chart {
             NavigationLink("Tout voir", value: Route("chart-\(chart.rawValue)") { ChartView(chart: chart, title: title) })
+                .pointer()
         }
     }
 
@@ -560,6 +575,7 @@ struct HomeView: View {
                         if unseen > 0 { Circle().fill(Color.sage).frame(width: 9, height: 9).offset(x: -4, y: 4) }
                     }
             }
+            .pointer()
             .accessibilityLabel(unseen > 0 ? "Compte et suivis, \(unseen) nouveautés" : "Compte, suivis et téléchargements")
         }
     }
@@ -639,6 +655,7 @@ private struct RecommendationsStatus: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                     Button("Calculer mes recommandations", systemImage: "sparkles", action: start)
                         .buttonStyle(.glass)
+                        .pointer()
                     if gaveUp {
                         Text("Le serveur n'a toujours rien renvoyé après 10 minutes.").font(.footnote).foregroundStyle(.yellow)
                     }
@@ -656,6 +673,7 @@ private struct RecommendationsStatus: View {
                 #else
                 Button("Recalculer mes recommandations", systemImage: "arrow.clockwise", action: start)
                     .font(.footnote).foregroundStyle(.secondary).buttonStyle(.borderless)
+                    .pointer()
                     .padding(.horizontal)
                 #endif
             }

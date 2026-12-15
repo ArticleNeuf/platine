@@ -30,6 +30,7 @@ struct ConcertsView: View {
                         Text(cities.isEmpty ? "Aucune" : cities.map(\.cityName).joined(separator: ", ")).oneLine()
                     }
                 }
+                .pointer()
             } footer: {
                 Text("Les concerts des artistes suivis sont cherchés autour de ces villes.")
             }

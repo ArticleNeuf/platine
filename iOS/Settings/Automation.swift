@@ -6,6 +6,8 @@ import SwiftUI
 struct AutomationPane: View {
     @Environment(\.client) private var client
     @State private var draft: JSON?
+    @State private var read = SettingsRead()
+    @State private var confirmsReload = false
     @State private var original: JSON?
     @State private var library: JSON?
     @State private var health: JSON?
@@ -30,25 +32,27 @@ struct AutomationPane: View {
                 }
                 .settingsRow()
                 advanced
-            } else {
-                ProgressView().listRowBackground(Color.clear)
+            }
+            read.status {
+                if draft != original { confirmsReload = true } else { await load() }
             }
         }
+        .disabled(saving)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 if saving { ProgressView() } else {
-                    Button("Enregistrer") { save() }.disabled(draft == original)
+                    Button("Enregistrer") { save() }.clickDisabled(draft == original)
                 }
             }
         }
         .alert("Copier le profil", isPresented: .constant(copying != nil)) {
             TextField("Nom", text: $copyName)
             Button("Annuler", role: .cancel) { copying = nil }
-            Button("Créer la copie") { if let copying { copy(copying) }; copying = nil }
+            Button("Créer la copie") { if let copying { change(copying, .copy(copyName)) }; copying = nil }
         }
         .confirmationDialog("Supprimer « \(deleting?["name"]?.string ?? "") » ?", isPresented: .constant(deleting != nil),
                             titleVisibility: .visible) {
-            Button("Supprimer", role: .destructive) { if let deleting { delete(deleting) }; deleting = nil }
+            Button("Supprimer", role: .destructive) { if let deleting { change(deleting, .delete) }; deleting = nil }
             Button("Annuler", role: .cancel) { deleting = nil }
         } message: {
             Text("Seul le profil disparaît. Un profil attribué ne peut pas être supprimé, et aucun fichier n'est touché.")
@@ -63,12 +67,20 @@ struct AutomationPane: View {
         .sheet(item: $wizard) { request in
             ActivationWizard(request: request) { await load() }
         }
-        .sheet(isPresented: $importing) { ProfileImportSheet(revision: original?["settings_revision"] ?? .null) { await load() } }
+        .sheet(isPresented: $importing) {
+            ProfileImportSheet(revision: original?["settings_revision"] ?? .null) { await reloadProfiles() }
+        }
+        .confirmationDialog("Les réglages ont été modifiés ailleurs.", isPresented: $confirmsReload, titleVisibility: .visible) {
+            Button("Recharger et perdre mes modifications", role: .destructive) { Task { await load() } }
+            Button("Garder mes modifications", role: .cancel) {}
+        }
         .serverAlert($alert)
-        .task { await load() }
+        .task { if draft == nil { await load() } }
     }
 
     // MARK: Sections
+
+    private var canChangeProfiles: Bool { draft != nil && draft == original && !saving }
 
     private func profiles(_ draft: JSON) -> some View {
         let list = draft["profiles"]?.array ?? []
@@ -85,6 +97,7 @@ struct AutomationPane: View {
                         Image(systemName: isDefault ? "largecircle.fill.circle" : "circle")
                             .foregroundStyle(Color.sage)
                             .onTapGesture { self.draft?["default_profile_id"] = .string(id) }
+                            .pointer()
                         VStack(alignment: .leading, spacing: 2) {
                             Text(profile["name"]?.string ?? "")
                             Text(profile["preset_origin"] == nil || profile["preset_origin"] == .null ? "Sur mesure" : "Préréglage")
@@ -97,18 +110,24 @@ struct AutomationPane: View {
                         copyName = "\(profile["name"]?.string ?? "") (copie)"
                         copying = profile
                     }
+                    .disabled(!canChangeProfiles)
                     Button("Partager le code", systemImage: "square.and.arrow.up") { share(profile) }
                     if profile["preset_origin"] == nil || profile["preset_origin"] == .null, !isDefault, !assigned.contains(id), list.count > 1 {
                         Button("Supprimer", systemImage: "trash", role: .destructive) { deleting = profile }
+                            .disabled(!canChangeProfiles)
                     }
                 }
             }
             Button("Importer un profil…", systemImage: "square.and.arrow.down") { importing = true }
-                .disabled(self.draft != original)
+                .clickDisabled(!canChangeProfiles)
         } header: {
             Text("Profils")
         } footer: {
-            Text("Le rond choisit le profil par défaut. Appui long pour copier, partager ou supprimer.")
+            if draft != original {
+                Text("Enregistre tes modifications avant de copier, supprimer ou importer un profil.")
+            } else {
+                Text("Le rond choisit le profil par défaut. Appui long pour copier, partager ou supprimer.")
+            }
         }
         .settingsRow()
     }
@@ -245,9 +264,29 @@ struct AutomationPane: View {
         return document
     }
 
+    private func reloadProfiles() async {
+        guard draft == original else { confirmsReload = true; return }
+        await load()
+    }
+
     private func load() async {
-        draft = try? await client.json("GET", "/settings/library-management")
-        library = try? await client.json("GET", "/settings/library")
+        let initial = draft
+        await read.run {
+            async let draft = client.settingsObject("/settings/library-management")
+            async let library = client.librarySettings()
+            async let health = try? client.settingsObject("/settings/library-management/activation-health")
+            return try await (draft, library, health)
+        } apply: { values in
+            guard client.cache.isValid else { return }
+            guard draft == initial else { confirmsReload = true; return }
+            draft = values.0
+            library = values.1
+            health = values.2
+            populateAssignments()
+        }
+    }
+
+    private func populateAssignments() {
         // Chaque dossier de la discothèque a sa ligne, même sans réglage enregistré.
         var assignments = draft?["root_assignments"]?.array ?? []
         let known = Set(assignments.compactMap { $0["root_id"]?.string })
@@ -261,7 +300,6 @@ struct AutomationPane: View {
         }
         if draft != nil { draft?["root_assignments"] = .array(assignments) }
         original = draft
-        health = try? await client.json("GET", "/settings/library-management/activation-health")
     }
 
     private func save() {
@@ -274,8 +312,8 @@ struct AutomationPane: View {
                 _ = try await client.json("POST", "/settings/library-management/validate", body: body)
                 let impact = try await client.json("POST", "/settings/library-management/impact", body: body)
                 if impact["stale"]?.bool == true {
-                    alert = ServerAlert(title: "Réglages modifiés ailleurs", message: "Recharge et recommence.")
-                    return await load()
+                    confirmsReload = true
+                    return
                 }
                 let affected = (impact["affected_root_ids"]?.array ?? []).compactMap(\.string)
                 let active = Set((draft?["root_assignments"]?.array ?? []).filter {
@@ -298,29 +336,33 @@ struct AutomationPane: View {
         }
     }
 
-    private func copy(_ profile: JSON) {
-        guard let id = profile["id"]?.string else { return }
-        Task {
-            do {
-                _ = try await client.json("POST", "/settings/library-management/profiles/\(id)/copy", body: .object([
-                    "name": .string(copyName), "expected_settings_revision": original?["settings_revision"] ?? .null,
-                ]))
-                await load()
-            } catch {
-                alert = ServerAlert(title: "Copie impossible", message: error.localizedDescription)
-            }
-        }
-    }
+    private enum ProfileChange { case copy(String), delete }
 
-    private func delete(_ profile: JSON) {
-        guard let id = profile["id"]?.string else { return }
-        Task {
+    private func change(_ profile: JSON, _ change: ProfileChange) {
+        guard canChangeProfiles, let id = profile["id"]?.string else { return }
+        let path = "/settings/library-management/profiles/\(id)"
+        let revision = original?["settings_revision"] ?? .null
+        saving = true
+        Task { [client] in
+            defer { saving = false }
             do {
-                _ = try await client.json("DELETE", "/settings/library-management/profiles/\(id)",
-                                          body: .object(["expected_settings_revision": original?["settings_revision"] ?? .null]))
-                await load()
+                switch change {
+                case let .copy(name):
+                    _ = try await client.json("POST", path + "/copy", body: .object([
+                        "name": .string(name), "expected_settings_revision": revision,
+                    ]))
+                case .delete:
+                    _ = try await client.json("DELETE", path, body: .object(["expected_settings_revision": revision]))
+                }
+                guard client.cache.isValid, !Task.isCancelled else { return }
+                await reloadProfiles()
             } catch {
-                alert = ServerAlert(title: "Suppression impossible", message: error.localizedDescription)
+                guard client.cache.isValid, !Task.isCancelled else { return }
+                let title = switch change {
+                case .copy: "Copie impossible"
+                case .delete: "Suppression impossible"
+                }
+                alert = ServerAlert(title: title, message: error.localizedDescription)
             }
         }
     }
@@ -520,6 +562,7 @@ private struct ProfileImportSheet: View {
     @Environment(\.client) private var client
     @Environment(\.dismiss) private var dismiss
     @State private var code = ""
+    @State private var importing = false
     @State private var preview: JSON?
     @State private var name = ""
     @State private var alert: ServerAlert?
@@ -531,7 +574,7 @@ private struct ProfileImportSheet: View {
                     TextEditor(text: $code).font(.callout.monospaced()).frame(minHeight: 100)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Coller", systemImage: "doc.on.clipboard") { code = UIPasteboard.general.string ?? code }
-                    Button("Relire", systemImage: "eye") { review() }.disabled(code.isEmpty)
+                    Button("Relire", systemImage: "eye") { review() }.clickDisabled(code.isEmpty)
                 }
                 .settingsRow()
                 if let preview {
@@ -547,14 +590,20 @@ private struct ProfileImportSheet: View {
                 }
             }
             .settingsStyle()
+            .disabled(importing)
             .navigationTitle("Importer un profil")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Importer") { confirm() }.disabled(preview == nil || name.isEmpty) }
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() }.disabled(importing) }
+                ToolbarItem(placement: .confirmationAction) {
+                    if importing { ProgressView() } else {
+                        Button("Importer") { confirm() }.clickDisabled(preview == nil || name.isEmpty)
+                    }
+                }
             }
             .serverAlert($alert)
         }
+        .interactiveDismissDisabled(importing)
     }
 
     private func review() {
@@ -570,7 +619,10 @@ private struct ProfileImportSheet: View {
     }
 
     private func confirm() {
+        guard !importing else { return }
+        importing = true
         Task {
+            defer { importing = false }
             do {
                 _ = try await client.json("POST", "/settings/library-management/profile-imports", body: .object([
                     "content": .string(code), "reviewed_bundle_hash": preview?["bundle_hash"] ?? .null, "name": .string(name),
@@ -625,7 +677,7 @@ private struct ActivationWizard: View {
                         .font(.callout).foregroundStyle(.yellow)
                     TextField("Tape \(confirmationPhrase)", text: $typed).textInputAutocapitalization(.characters).autocorrectionDisabled()
                     Button("Activer le rangement") { activate() }
-                        .disabled(typed != confirmationPhrase || proofs.count != request.roots.count)
+                        .clickDisabled(typed != confirmationPhrase || proofs.count != request.roots.count)
                 }
                 .settingsRow()
             }
@@ -634,15 +686,14 @@ private struct ActivationWizard: View {
             .inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
             .serverAlert($alert)
-            .task {
-                while !Task.isCancelled {
-                    for (root, run) in runs where proofs[root] == nil {
-                        if let id = run["job_id"]?.string ?? run["id"]?.string,
-                           let fresh = try? await client.json("GET", "/settings/library-management/activation-previews/\(id)") {
-                            runs[root] = fresh
-                        }
+            .periodicRefresh(every: .seconds(2)) {
+                for (root, run) in runs where proofs[root] == nil {
+                    guard !Task.isCancelled else { return }
+                    if let id = run["job_id"]?.string ?? run["id"]?.string,
+                       let fresh = try? await client.json("GET", "/settings/library-management/activation-previews/\(id)"),
+                       !Task.isCancelled, proofs[root] == nil, runs[root] == run {
+                        runs[root] = fresh
                     }
-                    try? await Task.sleep(for: .seconds(2))
                 }
             }
         }

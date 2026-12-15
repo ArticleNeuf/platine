@@ -74,11 +74,13 @@ struct MacPlayerView: View {
                     Button(action: close) { titlebarIcon("xmark") }
                         .keyboardShortcut(.cancelAction)
                         .help("Fermer")
+                        .pointer()
                     Button {
                         openWindow(id: MiniPlayerWindow.id)
                         close()
                     } label: { titlebarIcon("pip.enter") }
                         .help("Mini-lecteur")
+                        .pointer()
                 }
                 .padding(.horizontal, 4)
                 // Pas `.plain` : dans la barre d'outils du Mac, ce style rend les boutons inertes.
@@ -86,7 +88,7 @@ struct MacPlayerView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 12) {
-                    RoutePicker().frame(width: 26, height: 26)
+                    RoutePicker().frame(width: 26, height: 26).pointer()
                     Divider().frame(height: 18)
                     VolumeBar().frame(width: 200).foregroundStyle(.white.opacity(0.8))
                 }
@@ -106,6 +108,7 @@ struct MacPlayerView: View {
                         .contentShape(.circle)
                 }
                 .help(turntable ? "Afficher la pochette" : "Afficher la platine")
+                .pointer()
             }
             .padding(4)
             .glassEffect(.regular, in: .capsule)
@@ -135,16 +138,7 @@ struct MacPlayerView: View {
                     Text(track?.title ?? "Platine à l'arrêt").font(.display(22, relativeTo: .title2)).oneLine()
                     Spacer(minLength: 0)
                     Menu {
-                        if let route = track?.albumRoute {
-                            Button("Aller à l'album", systemImage: "square.stack") { open(route) }
-                        }
-                        if let route = track?.artistRoute {
-                            Button("Aller à l'artiste", systemImage: "music.microphone") { open(route) }
-                        }
-                        Button("Mélanger la pile", systemImage: "shuffle") { player.shuffleUpcoming() }
-                        Button("Vider la pile", systemImage: "text.badge.minus", role: .destructive) {
-                            player.removeUpcoming(at: IndexSet(player.upcoming.indices.map { $0 - player.index - 1 }))
-                        }
+                        PlaybackMenuActions(open: open)
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.body.weight(.semibold))
@@ -152,11 +146,13 @@ struct MacPlayerView: View {
                             .glassEffect(.regular, in: .circle)
                     }
                     .menuIndicator(.hidden)
+                    // Sans ce style, Catalyst dessine le menu en barre grise sur toute la largeur.
+                    .compactMenu()
                     .accessibilityLabel("Plus")
                 }
                 HStack(spacing: 4) {
                     Button { open(track?.artistRoute) } label: { Text(track?.artist ?? " ") }
-                        .disabled(track?.artistRoute == nil)
+                        .clickDisabled(track?.artistRoute == nil)
                     if let track {
                         Text("— \(track.album)")
                     }
@@ -179,9 +175,9 @@ struct MacPlayerView: View {
                 .foregroundStyle(.white.opacity(0.5))
             }
             HStack {
-                Button { player.shuffleUpcoming() } label: { Image(systemName: "shuffle") }.help("Mélanger la pile")
+                Button { player.shuffleUpcoming() } label: { Image(systemName: "shuffle") }.help("Mélanger la pile").pointer()
                 Spacer()
-                Button { player.previous() } label: { Image(systemName: "backward.fill").font(.title) }
+                Button { player.previous() } label: { Image(systemName: "backward.fill").font(.title) }.pointer()
                 Spacer()
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
@@ -189,16 +185,18 @@ struct MacPlayerView: View {
                         .frame(width: 50)
                         .contentTransition(.symbolEffect(.replace))
                 }
+                .pointer()
                 Spacer()
-                Button { player.next() } label: { Image(systemName: "forward.fill").font(.title) }
+                Button { player.next() } label: { Image(systemName: "forward.fill").font(.title) }.pointer()
                 Spacer()
                 Button {
-                    player.repeatMode = switch player.repeatMode { case .off: .all; case .all: .one; case .one: .off }
+                    player.cycleRepeat()
                 } label: {
                     Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                         .foregroundStyle(player.repeatMode == .off ? .white : Color.sage)
                 }
                 .help("Répéter")
+                .pointer()
             }
             .font(.title3)
         }
@@ -225,6 +223,7 @@ struct MacPlayerView: View {
                 .contentShape(.circle)
         }
         .help(help)
+        .pointer()
     }
 }
 #endif

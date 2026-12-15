@@ -12,6 +12,9 @@ struct ChartView: View {
     @State private var items: [HomeItem] = []
     @State private var hasMore = true
     @State private var loading = false
+    @State private var loadError: String?
+    @State private var offset = 0
+    @State private var request = UUID()
 
     private static let ranges = [("this_week", "Semaine"), ("this_month", "Mois"), ("this_year", "Année"), ("all_time", "Toujours")]
 
@@ -49,16 +52,20 @@ struct ChartView: View {
                 }
                 .padding()
             }
+            if let loadError { LoadStatusRow(loadError, retry: loadMore).padding() }
         }
         .overlay {
-            if loading, items.isEmpty { SkeletonList() }
-            else if !loading, items.isEmpty { ContentUnavailableView("Rien sur cette période", systemImage: "chart.bar") }
+            if loading, items.isEmpty, loadError == nil { SkeletonList() }
+            else if !loading, items.isEmpty, loadError == nil { ContentUnavailableView("Rien sur cette période", systemImage: "chart.bar") }
         }
         .pageBackground()
         .navigationTitle(title)
         .inlineTitle()
         .task(id: range) {
             items = []
+            offset = 0
+            loadError = nil
+            loading = false
             hasMore = true
             await loadMore()
         }
@@ -66,14 +73,22 @@ struct ChartView: View {
 
     private func loadMore() async {
         guard hasMore, !loading else { return }
+        let current = UUID()
+        request = current
         loading = true
-        defer { loading = false }
-        guard let page = try? await client.chart(chart, range: range, offset: items.count) else {
-            hasMore = false
-            return
+        defer { if current == request { loading = false } }
+        do {
+            let page = try await client.chart(chart, range: range, offset: offset)
+            guard !Task.isCancelled, current == request else { return }
+            let valid = page.items.filter { $0.mbid != nil }
+            if valid.isEmpty, page.hasMore { throw URLError(.cannotParseResponse) }
+            offset += page.items.count
+            items += valid
+            hasMore = page.hasMore
+            loadError = nil
+        } catch {
+            if current == request, !Task.isCancelled { loadError = error.localizedDescription }
         }
-        items += page.items.filter { $0.mbid != nil }
-        hasMore = page.hasMore
     }
 }
 
@@ -103,7 +118,7 @@ struct SpotifyImportView: View {
                     } else if importing == playlist.id {
                         ProgressView()
                     } else {
-                        Button("Importer") { run(playlist) }.buttonStyle(.bordered).controlSize(.small)
+                        Button("Importer") { run(playlist) }.buttonStyle(.bordered).controlSize(.small).pointer()
                     }
                 }
                 .listRowBackground(Color.clear)
@@ -140,6 +155,7 @@ struct SpotifyImportView: View {
             defer { importing = nil }
             do {
                 _ = try await client.importSpotifyPlaylist(playlist.id, name: playlist.name)
+                NavigationSummary.shared.playlistsChanged()
                 await load()
             } catch {
                 self.error = error.localizedDescription
@@ -154,138 +170,98 @@ struct SpotifyImportView: View {
 struct FollowingView: View {
     @Environment(\.client) private var client
     @State private var releases: [NewRelease] = []
-    @State private var total = 0
     @State private var artists: [FollowedArtist]?
     @State private var showsConcerts = false
     @State private var showsCities = false
+    @State private var loadError: String?
+    @State private var loadedReleases = false
 
     var body: some View {
-        // iPad et Mac : une page large, rayon d'artistes et grille de pochettes ; l'iPhone garde sa liste.
-        Group { if Screen.isWide { wide } else { list } }
-        .pageBackground()
-        .navigationTitle("Suivis")
-        .navigationDestination(isPresented: $showsConcerts) { ConcertsView() }
-        .navigationDestination(isPresented: $showsCities) { CitiesView() }
-        .task {
-            async let artists = try? client.followedArtists()
-            await loadMore()
-            self.artists = await artists ?? []
-            // Ouvrir la page vaut lecture : la pastille « non vu » disparaît.
-            _ = try? await client.markReleasesSeen()
+        Group { if Screen.isWide { wide } else { list.navigationTitle("Suivis") } }
+            .pageBackground()
+            .navigationDestination(isPresented: $showsConcerts) { ConcertsView() }
+            .navigationDestination(isPresented: $showsCities) { CitiesView() }
+            .task { await load() }
+    }
+
+    private var subtitle: String {
+        let count = artists?.count ?? 0
+        return count > 1 ? "\(count) artistes" : "1 artiste"
+    }
+
+    /// Deux vrais boutons restent indépendants même dans une seule ligne de List.
+    @ViewBuilder private var actions: some View {
+        Button { showsConcerts = true } label: { GlassPill("Concerts", systemImage: "ticket") }
+            .pillButton()
+        Button { showsCities = true } label: { GlassPill("Mes villes", systemImage: "mappin.and.ellipse") }
+            .pillButton()
+    }
+
+    private func bubbles(size: CGFloat) -> some View {
+        ForEach(artists ?? []) { artist in
+            NavigationLink(value: ArtistRef(id: artist.mbid, name: artist.name)) {
+                ArtistBubble(name: artist.name, image: artist.imageUrl ?? DroppedNeedle.artistImage(artist.mbid), size: size)
+            }
+            .cardButton()
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if loadError != nil || !loadedReleases {
+            LoadStatusRow(loadError, retry: load)
+        } else if releases.isEmpty {
+            Text("Rien de neuf pour l'instant.").foregroundStyle(.secondary)
         }
     }
 
     private var wide: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                HStack(spacing: 12) {
-                    Button { showsConcerts = true } label: { Label("Concerts", systemImage: "ticket") }
-                    Button { showsCities = true } label: { Label("Mes villes", systemImage: "mappin.and.ellipse") }
-                }
-                .buttonStyle(.glass)
-                .controlSize(.large)
-                .padding(.horizontal)
-
-                if let artists, !artists.isEmpty {
-                    Rail(artists.count > 1 ? "\(artists.count) artistes suivis" : "1 artiste suivi") {
-                        ForEach(artists) { artist in
-                            NavigationLink(value: ArtistRef(id: artist.mbid, name: artist.name)) {
-                                ArtistBubble(name: artist.name, image: artist.imageUrl ?? DroppedNeedle.artistImage(artist.mbid), size: 120)
+        FollowingPage(hasItems: artists?.isEmpty == false, subtitle: subtitle) {
+            actions
+        } items: {
+            bubbles(size: 120)
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Nouvelles sorties").font(.display(20, relativeTo: .title3))
+                status
+                MediaGrid(layout: .init(minimum: 150, spacing: 16, rowSpacing: 20, margin: 0)) {
+                    ForEach(releases) { release in
+                        NavigationLink(value: release.album) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                AlbumCard(album: release.album, playable: release.inLibrary == true)
+                                if release.inLibrary == true { Pill(text: "Dans les bacs") }
                             }
-                            .cardButton()
                         }
+                        .cardButton()
                     }
                 }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Nouvelles sorties").font(.display(20, relativeTo: .title3))
-                    if releases.isEmpty, artists != nil {
-                        Text("Rien de neuf pour l'instant.").foregroundStyle(.secondary)
-                    }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 20) {
-                        ForEach(Array(releases.enumerated()), id: \.element.id) { index, release in
-                            NavigationLink(value: release.album) {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    AlbumCard(album: release.album, playable: release.inLibrary == true)
-                                    if release.inLibrary == true { Pill(text: "Dans les bacs") }
-                                }
-                            }
-                            .cardButton()
-                            .onAppear { if index == releases.count - 1 { Task { await loadMore() } } }
-                        }
-                    }
-                }
-                .padding(.horizontal)
             }
-            .padding(.vertical)
+            .padding(.horizontal)
         }
-        .scrollIndicators(.never)
     }
 
     private var list: some View {
         List {
-            // Deux liens dans une même ligne de liste n'en font qu'un : de vrais boutons.
-            HStack(spacing: 12) {
-                Button { showsConcerts = true } label: {
-                    Label("Concerts", systemImage: "ticket").frame(maxWidth: .infinity, minHeight: 44)
-                }
-                Button { showsCities = true } label: {
-                    Label("Mes villes", systemImage: "mappin.and.ellipse").frame(maxWidth: .infinity, minHeight: 44)
-                }
+            FollowingHeader(hasItems: artists?.isEmpty == false, subtitle: subtitle, showsTitle: false, margin: 0) {
+                actions
+            } items: {
+                bubbles(size: 84)
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.primary)
-            .labelStyle(.titleAndIcon)
-            .background {
-                HStack(spacing: 12) {
-                    Capsule().fill(.clear).glassEffect(.regular, in: .capsule)
-                    Capsule().fill(.clear).glassEffect(.regular, in: .capsule)
-                }
-            }
-            .listRowBackground(Color.clear)
-            .noRowSeparator()
-
-            if let artists, !artists.isEmpty {
-                Section {
-                    ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: 14) {
-                            ForEach(artists) { artist in
-                                NavigationLink(value: ArtistRef(id: artist.mbid, name: artist.name)) {
-                                    ArtistBubble(name: artist.name, image: artist.imageUrl ?? DroppedNeedle.artistImage(artist.mbid), size: 84)
-                                }
-                                .cardButton()
-                            }
-                        }
-                    }
-                    .scrollIndicators(.hidden)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                    .noRowSeparator()
-                } header: {
-                    Text("^[\(artists.count) artiste suivi](inflect: true)").font(.display(20, relativeTo: .title3)).foregroundStyle(.primary)
-                }
-                .listRowBackground(Color.clear)
-            }
+            .bareRow()
 
             Section {
-                ForEach(Array(releases.enumerated()), id: \.element.id) { index, release in
+                ForEach(releases) { release in
                     NavigationLink(value: release.album) {
-                        HStack(spacing: 12) {
+                        MediaRow(title: release.title, subtitle: release.artistName, titleFont: .body) {
                             Cover(path: release.album.cover, size: 56 * TV.scale, radius: 6)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(release.title).oneLine()
-                                Text(release.artistName).font(.subheadline).foregroundStyle(.secondary).oneLine()
-                                Text([Self.type(release.primaryType), release.firstReleaseDate].compactMap(\.self).joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 0)
+                        } detail: {
+                            Text([Self.type(release.primaryType), release.firstReleaseDate].compactMap(\.self).joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.secondary)
+                        } accessory: {
                             if release.inLibrary == true { Pill(text: "Dans les bacs") }
                         }
                     }
-                    .onAppear { if index == releases.count - 1 { Task { await loadMore() } } }
                 }
-                if releases.isEmpty, artists != nil {
-                    Text("Rien de neuf pour l'instant.").foregroundStyle(.secondary)
-                }
+                status
             } header: {
                 Text("Nouvelles sorties").font(.display(20, relativeTo: .title3)).foregroundStyle(.primary)
             }
@@ -294,11 +270,30 @@ struct FollowingView: View {
         .listStyle(.plain)
     }
 
-    private func loadMore() async {
-        // La v3 donne toutes les sorties récentes d'un coup.
-        guard releases.isEmpty, let page = try? await client.newReleases() else { return }
-        releases = page.items
-        total = page.total
+    /// La v3 fournit toutes les sorties en une seule réponse. La lecture n’est
+    /// signalée au serveur qu’une fois les nouveautés effectivement chargées.
+    private func load() async {
+        let summary = NavigationSummary.shared
+        async let followed = client.followedArtists()
+        async let recent = client.newReleases()
+        var failure: String?
+        do {
+            let value = try await followed
+            guard !Task.isCancelled else { return }
+            artists = value
+        } catch {
+            failure = error.localizedDescription
+        }
+        do {
+            let page = try await recent
+            guard !Task.isCancelled, client.revision == Session.shared.revision else { return }
+            releases = page.items
+            loadedReleases = true
+            await summary.markSeen(client)
+        } catch {
+            failure = error.localizedDescription
+        }
+        if !Task.isCancelled { loadError = failure }
     }
 
     private static func type(_ type: String?) -> String? {
@@ -339,7 +334,7 @@ struct CitiesView: View {
                 if cities.isEmpty {
                     Text("Aucune ville pour l'instant.").foregroundStyle(.secondary)
                 }
-                Button("Ajouter une ville", systemImage: "plus") { adding = true }
+                Button("Ajouter une ville", systemImage: "plus") { adding = true }.pointer()
             } footer: {
                 Text("Le rayon fixe jusqu'où chercher les concerts autour de chaque ville.")
             }
@@ -407,6 +402,7 @@ private struct CitySearchSheet: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    .pointer()
                     .listRowBackground(Color.clear)
                 }
             }

@@ -9,86 +9,162 @@ struct RequestsView: View {
     @State private var active: [ActiveRequest]?
     @State private var history: [PastRequest]?
     @State private var wanted: [WantedItem]?
-    @State private var error: String?
+    @State private var errors: [RequestTab: String] = [:]
+    /// Le champ de l'en-tête : filtre par titre ou artiste, sans requête.
+    @State private var query = ""
+    /// Par titre, ou dans l'ordre du serveur (les plus récentes d'abord).
+    @AppStorage("requestsByTitle") private var byTitle = false
+    @AppStorage("requestsAscending") private var ascending = false
+    /// En liste, comme avant, ou en grille de pochettes.
+    @AppStorage("requestsAsList") private var asList = true
 
     private enum RequestTab: String, CaseIterable {
         case active = "En cours"
         case history = "Historique"
         case wanted = "Wanted"
+
+        /// La pastille de la puce : de quoi reconnaître l'onglet d'un coup d'œil.
+        var color: Color {
+            switch self {
+            case .active: .sky
+            case .history: .sage
+            case .wanted: .yellow
+            }
+        }
     }
 
+    @State private var refresh = RefreshCoordinator()
+
     var body: some View {
+        content
+            .pageBackground()
+            .periodicRefresh(every: .seconds(5), using: refresh) { await load() }
+            .refreshable { await refresh.run { await load() } }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        let source = entries
+        let rows = shown(source)
+        let state = pageStatus(source, rows)
+        #if os(tvOS)
         List {
             FilterChips(options: RequestTab.allCases.map { ($0.rawValue, $0.rawValue) },
                         selection: Binding(get: { tab.rawValue }, set: { tab = RequestTab(rawValue: $0) ?? .active }))
                 .bareRow()
-
-            switch tab {
-            case .active:
-                ForEach(running) { item in
-                    AlbumRow(cover: item.cover, title: item.title, subtitle: item.artist,
-                             detail: item.error ?? RequestStatus.label(item.status)) {
-                        // La barre tourne sans pourcentage quand le client n'en donne pas.
-                        if let progress = item.progress {
-                            VStack(alignment: .trailing, spacing: 3) {
-                                ProgressView(value: min(progress, 100), total: 100).tint(.sage)
-                                Text("\(Int(progress)) %").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                            }
-                            .frame(width: 70)
-                        } else if RequestStatus.isTransferring(item.status) {
-                            ProgressView().progressViewStyle(.linear).tint(.sage).frame(width: 70)
-                        }
-                    }
-                }
-            case .history:
-                ForEach(finished) { item in
-                    AlbumRow(cover: item.cover, title: item.trackTitle ?? item.albumTitle, subtitle: item.artistName,
-                             detail: RequestStatus.label(item.status)) {
-                        if item.inLibrary == true { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.sage) }
-                    }
-                }
-            case .wanted:
-                ForEach(wanted ?? []) { item in
-                    AlbumRow(cover: item.coverUrl, title: item.albumTitle, subtitle: item.artistName,
-                             detail: "\(item.state) · \(item.checkCount) recherches" + (item.lastOutcome.map { " · \($0)" } ?? "")) {
-                        EmptyView()
-                    }
-                }
-            }
+            ForEach(rows) { row($0) }
         }
         .listStyle(.plain)
-        .overlay { placeholder }
-        .pageBackground()
-        .navigationTitle("Demandes")
-        .task {
-            // Tenir la progression à jour tant que la page est ouverte.
-            while !Task.isCancelled {
-                await load()
-                try? await Task.sleep(for: .seconds(5))
-            }
+        .overlay {
+            if state.isLoading { SkeletonList() } else { state }
         }
-        .refreshable { await load() }
+        .navigationTitle("Demandes")
+        #else
+        CollectionPage("Demandes", items: rows, status: state,
+                       query: $query, prompt: "Rechercher dans les demandes",
+                       recent: "Récentes", byTitle: $byTitle, ascending: $ascending, asList: $asList,
+                       layout: .album, format: .square, rowLayout: .album) {
+            FilterBar {
+                ForEach(RequestTab.allCases, id: \.self) { item in
+                    FilterChip(item.rawValue, selected: tab == item, dot: item.color) { tab = item }
+                }
+            }
+        } row: { entry in
+            row(entry)
+        } card: { entry in
+            card(entry)
+        }
+        #endif
     }
 
-    @ViewBuilder
-    private var placeholder: some View {
-        if let error, active == nil {
-            ContentUnavailableView("Impossible de charger", systemImage: "wifi.exclamationmark", description: Text(error))
-        } else {
-            switch tab {
-            case .active:
-                if active == nil || history == nil { SkeletonList() } else if running.isEmpty {
-                    ContentUnavailableView("Aucune demande en cours", systemImage: "tray")
-                }
-            case .history:
-                if history == nil { SkeletonList() } else if finished.isEmpty {
-                    ContentUnavailableView("Aucune demande", systemImage: "tray")
-                }
-            case .wanted:
-                if wanted == nil { SkeletonList() } else if wanted?.isEmpty == true {
-                    ContentUnavailableView("Rien en attente", systemImage: "binoculars")
-                }
+    private func row(_ entry: RequestEntry) -> some View {
+        AlbumRow(cover: entry.cover, title: entry.title, subtitle: entry.artist, detail: entry.detail) {
+            accessory(entry)
+        }
+    }
+
+    #if !os(tvOS)
+    /// La pochette, le titre, l'artiste et où en est la demande, en couleur.
+    private func card(_ entry: RequestEntry) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Cover(path: entry.cover, size: nil, radius: 8)
+            Text(entry.title).font(.subheadline.weight(.medium)).oneLine()
+            Text(entry.artist).font(.caption).foregroundStyle(.secondary).oneLine()
+            HStack(spacing: 5) {
+                Circle().fill(entry.color).frame(width: 7, height: 7)
+                Text(entry.detail).lineLimit(1)
             }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(entry.color)
+            if let progress = entry.progress {
+                ProgressView(value: min(progress, 100), total: 100).tint(.sage)
+            } else if entry.transferring {
+                ProgressView().progressViewStyle(.linear).tint(.sage)
+            }
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private func accessory(_ entry: RequestEntry) -> some View {
+        // La barre tourne sans pourcentage quand le client n'en donne pas.
+        if let progress = entry.progress {
+            VStack(alignment: .trailing, spacing: 3) {
+                ProgressView(value: min(progress, 100), total: 100).tint(.sage)
+                Text("\(Int(progress)) %").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .frame(width: 70)
+        } else if entry.transferring {
+            ProgressView().progressViewStyle(.linear).tint(.sage).frame(width: 70)
+        } else if entry.inLibrary {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.sage)
+        }
+    }
+
+    private func pageStatus(_ source: [RequestEntry], _ rows: [RequestEntry]) -> CollectionStatus {
+        if !rows.isEmpty { return .content }
+        if !source.isEmpty { return .filtered { query = "" } }
+        // L'onglet actif dépend aussi de l'historique pour les demandes en attente.
+        if let message = errors[tab] ?? (tab == .active ? errors[.history] : nil) {
+            return .failed("Impossible de charger", description: message)
+        }
+        switch tab {
+        case .active:
+            return active == nil || history == nil ? .loading : .empty("Aucune demande en cours", systemImage: "tray")
+        case .history:
+            return history == nil ? .loading : .empty("Aucune demande", systemImage: "tray")
+        case .wanted:
+            return wanted == nil ? .loading : .empty("Rien en attente", systemImage: "binoculars")
+        }
+    }
+
+    /// L'onglet choisi, filtré par la recherche puis trié.
+    private func shown(_ entries: [RequestEntry]) -> [RequestEntry] {
+        let search = query.trimmingCharacters(in: .whitespaces)
+        let found = entries.filter {
+            search.isEmpty || $0.title.localizedStandardContains(search) || $0.artist.localizedStandardContains(search)
+        }
+        guard byTitle else { return ascending ? found.reversed() : found }
+        return found.sorted {
+            let order = $0.title.localizedStandardCompare($1.title)
+            return ascending ? order == .orderedAscending : order == .orderedDescending
+        }
+    }
+
+    private var entries: [RequestEntry] {
+        let requests: [RequestEntry] = switch tab {
+        case .active: running.map { RequestEntry($0) }
+        case .history: finished.map { RequestEntry($0) }
+        case .wanted: (wanted ?? []).map { RequestEntry($0) }
+        }
+        // L'historique peut contenir plusieurs demandes pour le même enregistrement.
+        // Numéroter avant de trier ou filtrer pour conserver l'identité de chaque ligne.
+        var counts: [String: Int] = [:]
+        return requests.map { request in
+            var entry = request
+            counts[request.id, default: 0] += 1
+            entry.id = "\(tab.rawValue):\(request.id):\(counts[request.id, default: 0])"
+            return entry
         }
     }
 
@@ -108,13 +184,30 @@ struct RequestsView: View {
     }
 
     private func load() async {
-        async let active = try? client.activeRequests().items
-        // 100 : l'historique sert aussi à retrouver ce qui n'est plus listé en cours.
-        async let history = try? client.requestHistory(pageSize: 100).items
-        async let wanted = try? client.wanted().items
-        self.active = await active ?? self.active ?? []
-        self.history = await history ?? self.history ?? []
-        self.wanted = await wanted ?? self.wanted ?? []
+        async let active = client.activeRequests().items
+        // L'historique sert aussi à retrouver ce qui n'est plus listé en cours.
+        async let history = client.requestHistory(pageSize: 100).items
+        async let wanted = client.wanted().items
+
+        // Chaque source peut échouer séparément. Garder sa dernière réponse et les autres onglets.
+        do {
+            let found = try await active
+            try Task.checkCancellation()
+            self.active = found
+            errors[.active] = nil
+        } catch { if !Task.isCancelled { errors[.active] = error.localizedDescription } }
+        do {
+            let found = try await history
+            try Task.checkCancellation()
+            self.history = found
+            errors[.history] = nil
+        } catch { if !Task.isCancelled { errors[.history] = error.localizedDescription } }
+        do {
+            let found = try await wanted
+            try Task.checkCancellation()
+            self.wanted = found
+            errors[.wanted] = nil
+        } catch { if !Task.isCancelled { errors[.wanted] = error.localizedDescription } }
     }
 }
 
@@ -146,6 +239,50 @@ private struct RunningRequest: Identifiable {
         status = request.status
         progress = nil
         error = nil
+    }
+}
+
+/// Une demande à l'écran, quel que soit son onglet : la même ligne, la même carte, la même recherche.
+private struct RequestEntry: Identifiable {
+    var id: String
+    let cover: String?
+    let title: String
+    let artist: String
+    let detail: String
+    var progress: Double?
+    var transferring = false
+    var inLibrary = false
+    /// La couleur de l'état, sur la carte.
+    var color: Color = .sky
+
+    init(_ request: RunningRequest) {
+        id = request.id
+        cover = request.cover
+        title = request.title
+        artist = request.artist
+        detail = request.error ?? RequestStatus.label(request.status)
+        progress = request.progress
+        transferring = RequestStatus.isTransferring(request.status)
+        color = request.error == nil ? .sky : .red
+    }
+
+    init(_ request: PastRequest) {
+        id = request.musicbrainzId
+        cover = request.cover
+        title = request.trackTitle ?? request.albumTitle
+        artist = request.artistName
+        detail = RequestStatus.label(request.status)
+        inLibrary = request.inLibrary == true
+        color = request.status == "imported" ? .sage : request.status == "incomplete" ? .yellow : .red
+    }
+
+    init(_ item: WantedItem) {
+        id = item.id
+        cover = item.coverUrl
+        title = item.albumTitle
+        artist = item.artistName
+        detail = "\(item.state) · \(item.checkCount) recherches" + (item.lastOutcome.map { " · \($0)" } ?? "")
+        color = .yellow
     }
 }
 

@@ -16,9 +16,7 @@ struct RootTabs: View {
         #endif
     }()
     @State private var sidebarOpen = false
-    @State private var playlists: [PlaylistSummary] = []
-    @State private var profile: Profile?
-    @State private var unseen = 0
+    private var summary: NavigationSummary { NavigationSummary.shared }
     /// L'iPad ne masque des onglets de sa barre du haut que si elle est personnalisable ; on
     /// coupe ensuite la personnalisation elle-même, ce qui retire le bouton « Modifier ».
     @AppStorage("tabs.v2") private var customization = TabViewCustomization()
@@ -34,14 +32,11 @@ struct RootTabs: View {
                 .id(landscape)
         }
         .ignoresSafeArea()
-        .task {
-            guard pad else { return }
-            async let lists = try? client.playlists().playlists
-            async let me = try? client.profile()
-            async let fresh = try? client.unseenReleases().count
-            playlists = await lists ?? []
-            profile = await me
-            unseen = await fresh ?? 0
+        .loadsSidebar(summary, client: client, enabled: pad)
+        .onChange(of: summary.playlists) { _, lists in
+            if selection.hasPrefix("playlist-"), !lists.contains(where: { "playlist-" + $0.id == selection }) {
+                selection = "playlists"
+            }
         }
     }
 
@@ -77,9 +72,9 @@ struct RootTabs: View {
                 .defaultVisibility(.hidden, for: .tabBar)
                 .customizationBehavior(.disabled, for: .automatic, .sidebar, .tabBar)
 
-                if !playlists.isEmpty {
+                if !summary.playlists.isEmpty {
                     TabSection("Playlists") {
-                        ForEach(playlists) { playlist in
+                        ForEach(summary.playlists) { playlist in
                             sidebarTab(playlist.name, "music.note.list", "playlist-\(playlist.id)") {
                                 stacked { PlaylistView(summary: playlist) }
                             }
@@ -104,7 +99,7 @@ struct RootTabs: View {
         }
         .tabViewCustomization($customization)
         .tabViewSidebarBottomBar { if sidebar { footer } }
-        .background(SidebarWatcher(isOpen: $sidebarOpen))
+        .background { if sidebar { SidebarWatcher(isOpen: $sidebarOpen) } }
         .environment(\.sidebarOpen, sidebarOpen)
     }
 
@@ -125,18 +120,11 @@ struct RootTabs: View {
 
     /// Suivis, demandes, téléchargements et admin, puis le compte : le pied de Coulisse, comme sur Mac.
     private var footer: some View {
-        SidebarFooter([.init(unseen > 0 ? "Suivis · \(unseen)" : "Suivis", systemImage: "heart", id: "following"),
-                       .init("Demandes", systemImage: "tray.and.arrow.down", id: "requests"),
-                       .init("Téléchargements", systemImage: "arrow.down.circle", id: "downloads")]
-                          // Le bouclier de JellyTV : l'administration de la discothèque, pour un admin.
-                          + (session.isAdmin ? [.init("Admin", systemImage: "shield", id: "controls")] : []),
-                      account: profile?.displayName ?? session.user?.displayName ?? "Compte", accountID: "account",
+        SidebarFooter(following: "following", requests: "requests", downloads: "downloads",
+                      admin: session.isAdmin ? "controls" : nil, unseen: summary.unseen,
+                      account: summary.profile?.displayName ?? session.user?.displayName ?? "Compte", accountID: "account",
                       selected: selection, style: .tabView, select: { selection = $0 }) {
-            if let avatar = profile?.avatarUrl, !avatar.isEmpty {
-                Cover(path: avatar, size: 28, radius: 14)
-            } else {
-                Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(Color.sage)
-            }
+            SidebarAvatar(summary: summary, size: 28)
         }
     }
 

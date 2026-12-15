@@ -1,17 +1,10 @@
 #if targetEnvironment(macCatalyst)
 import SwiftUI
 
-/// La barre de titre du Mac et la hauteur des capsules posées à côté des feux.
+/// La hauteur des capsules posées à côté des feux. Le titre de la fenêtre, lui, reste toujours
+/// masqué (`macWindowChrome` sur la racine) : les images des en-têtes montent jusqu'en haut.
 enum MacTitlebar {
     static let capsuleHeight: CGFloat = 36
-
-    /// Le titre de la page dans la barre de la fenêtre ; masqué pendant le lecteur, comme Musique.
-    static func setTitleHidden(_ hidden: Bool) {
-        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-            scene.titlebar?.titleVisibility = hidden ? .hidden : .visible
-            scene.titlebar?.separatorStyle = .none
-        }
-    }
 }
 
 /// Le mini-lecteur : une petite fenêtre à part, la platine et l'essentiel.
@@ -30,14 +23,15 @@ struct MiniPlayerWindow: View {
                 Text(track?.artist ?? " ").font(.subheadline).foregroundStyle(.secondary).oneLine()
             }
             HStack(spacing: 34) {
-                Button { player.previous() } label: { Image(systemName: "backward.fill") }
+                Button { player.previous() } label: { Image(systemName: "backward.fill") }.pointer()
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.largeTitle)
                         .frame(width: 40)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                Button { player.next() } label: { Image(systemName: "forward.fill") }
+                .pointer()
+                Button { player.next() } label: { Image(systemName: "forward.fill") }.pointer()
             }
             .font(.title2)
             .buttonStyle(.plain)

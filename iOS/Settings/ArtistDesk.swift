@@ -9,6 +9,9 @@ struct ArtistDeskView: View {
     @State private var groups: [JSON] = []
     @State private var state = ""
     @State private var search = ""
+    @State private var request = UUID()
+    @State private var loadedPath: String?
+    @State private var loadError: String?
 
     private static let states = [("", "Toutes"), ("waiting_for_identity", "En attente d'identité"), ("provider_conflict", "Conflit de sources"),
                                  ("ambiguous_credit_structure", "Crédits ambigus"), ("same_name_only", "Même nom seulement"),
@@ -25,9 +28,9 @@ struct ArtistDeskView: View {
                 }
                 .settingsRow()
             }
-            FilterChips(options: Self.states.map { ($0.0, $0.1) }, selection: $state).bareRow()
-            SearchField(prompt: "Chercher un artiste", text: $search) { Task { await load() } }.bareRow()
+            ListFilters(Self.states, selection: $state, search: $search, prompt: "Chercher un artiste") { Task { await load() } }
             Section {
+                if loadedPath == nil || loadError != nil { LoadStatusRow(loadError, retry: load) }
                 ForEach(groups.indices, id: \.self) { index in
                     let group = groups[index]
                     NavigationLink { ArtistGroupView(id: group["id"]?.string ?? "") { await load() } } label: {
@@ -38,7 +41,7 @@ struct ArtistDeskView: View {
                         }
                     }
                 }
-                if groups.isEmpty { Text("Aucun doublon dans cette catégorie.").foregroundStyle(.secondary) }
+                if groups.isEmpty, loadedPath != nil, loadError == nil { Text("Aucun doublon dans cette catégorie.").foregroundStyle(.secondary) }
             }
             .settingsRow()
         }
@@ -49,11 +52,30 @@ struct ArtistDeskView: View {
     }
 
     private func load() async {
-        progress = try? await client.json("GET", "/library/artists/reconciliation")
+        let current = UUID()
+        request = current
         var path = "/library/artists/duplicate-groups?limit=50"
         if !state.isEmpty { path += "&state=\(state)" }
-        if let query = search.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed), !query.isEmpty { path += "&search=\(query)" }
-        groups = (try? await client.json("GET", path))?["items"]?.array ?? []
+        if let query = search.addingPercentEncoding(withAllowedCharacters: .alphanumerics), !query.isEmpty {
+            path += "&search=\(query)"
+        }
+        if path != loadedPath {
+            groups = []
+            loadedPath = nil
+        }
+        async let progress = try? client.json("GET", "/library/artists/reconciliation")
+        do {
+            let result = try await client.json("GET", path)
+            let stats = await progress
+            guard !Task.isCancelled, current == request else { return }
+            guard let rows = result["items"]?.array else { throw URLError(.cannotParseResponse) }
+            self.progress = stats ?? self.progress
+            groups = rows
+            loadedPath = path
+            loadError = nil
+        } catch {
+            if !Task.isCancelled, request == current { loadError = error.localizedDescription }
+        }
     }
 }
 
@@ -64,6 +86,7 @@ private struct ArtistGroupView: View {
     @Environment(\.client) private var client
     @Environment(\.dismiss) private var dismiss
     @State private var detail: JSON?
+    @State private var loadError: String?
     @State private var survivor = ""
     @State private var preview: JSON?
     @State private var keepSurvivorIdentity = true
@@ -107,14 +130,14 @@ private struct ArtistGroupView: View {
                     .settingsRow()
                 }
                 Section {
-                    Button("Prévisualiser la fusion", systemImage: "arrow.triangle.merge") { mergePreview() }.disabled(survivor.isEmpty)
+                    Button("Prévisualiser la fusion", systemImage: "arrow.triangle.merge") { mergePreview() }.clickDisabled(survivor.isEmpty)
                     Button("Garder ces artistes distincts", systemImage: "person.2", role: .destructive) { dismissing = true }
                 } footer: {
                     Text("Les identifiants retirés restent des alias. Fichiers, étiquettes, pochettes et chemins ne changent pas.")
                 }
                 .settingsRow()
             } else {
-                ProgressView().listRowBackground(Color.clear)
+                LoadStatusRow(loadError, retry: load).settingsRow()
             }
         }
         .settingsStyle()
@@ -140,7 +163,7 @@ private struct ArtistGroupView: View {
                 .inlineTitle()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Annuler") { preview = nil } }
-                    ToolbarItem(placement: .confirmationAction) { Button("Fusionner") { merge(item.value) }.disabled(!agreed) }
+                    ToolbarItem(placement: .confirmationAction) { Button("Fusionner") { merge(item.value) }.clickDisabled(!agreed) }
                 }
             }
             .presentationDetents([.medium])
@@ -156,9 +179,19 @@ private struct ArtistGroupView: View {
             Text("Les fiches réunies redeviennent distinctes, avec leurs crédits.")
         }
         .serverAlert($alert)
-        .task {
-            detail = try? await client.json("GET", "/library/artists/duplicate-groups/\(id)")
-            survivor = detail?["recommended_survivor_id"]?.string ?? ""
+        .task { if detail == nil { await load() } }
+    }
+
+    private func load() async {
+        do {
+            let value = try await client.json("GET", "/library/artists/duplicate-groups/\(id)")
+            guard !Task.isCancelled else { return }
+            guard case .object = value else { throw URLError(.cannotParseResponse) }
+            detail = value
+            survivor = value["recommended_survivor_id"]?.string ?? ""
+            loadError = nil
+        } catch {
+            if !Task.isCancelled { loadError = error.localizedDescription }
         }
     }
 

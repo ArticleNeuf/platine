@@ -2,9 +2,20 @@ import SwiftUI
 
 /// Les jetons d'aperçu : secrets, indispensables pour appliquer, gardés en
 /// mémoire le temps de la session comme le web les garde en sessionStorage.
-@MainActor
-enum PreviewTokens {
-    static var tokens: [String: String] = [:]
+@MainActor @Observable
+final class PreviewTokens {
+    static let shared = PreviewTokens()
+    private var revision: UUID?
+    private var values: [String: String] = [:]
+
+    subscript(id: String, session: UUID) -> String? {
+        get { revision == session ? values[id] : nil }
+        set {
+            guard session == Session.shared.revision else { return }
+            if revision != session { values = [:]; revision = session }
+            values[id] = newValue
+        }
+    }
 }
 
 /// La phrase à taper pour toute écriture de fichiers, comme sur le web.
@@ -16,7 +27,9 @@ let confirmationPhrase = "CONFIRM"
 /// d'un aperçu, la restauration, la préparation et la vérification des identités.
 struct OrganizePane: View {
     @Environment(\.client) private var client
-    @State private var operations: [JSON] = []
+    @State private var operations: [LibraryOperation]?
+    @State private var loadError: String?
+    @State private var refresh = RefreshCoordinator()
     @State private var recovery: JSON?
     @State private var management: JSON?
     @State private var library: JSON?
@@ -24,12 +37,15 @@ struct OrganizePane: View {
     @State private var preparations: [JSON] = []
     @State private var repairs: [JSON] = []
     @State private var runner: OrganizeRunner.Mode?
-    @State private var discarding: JSON?
+    @State private var discarding: LibraryOperation?
     @State private var confirm: (title: String, message: String, action: () -> Void)?
     @State private var alert: ServerAlert?
 
     var body: some View {
         List {
+            if operations == nil || loadError != nil {
+                LoadStatusRow(loadError) { await refresh.run { await load() } }.settingsRow()
+            }
             if let recovery, (recovery["needs_attention_count"]?.int ?? 0) + (recovery["cleanup_pending_count"]?.int ?? 0) > 0 {
                 Section {
                     Label("La récupération demande ton attention : \(recovery["needs_attention_count"]?.int ?? 0) lot(s) à revoir, \(recovery["cleanup_pending_count"]?.int ?? 0) nettoyage(s) en attente. Aucun fichier incertain n'est supprimé automatiquement.",
@@ -44,24 +60,25 @@ struct OrganizePane: View {
             }
 
             Section {
-                Button("Prévisualiser un rangement…", systemImage: "wand.and.stars") { runner = .manage }
-                Button("Restaurer l'état d'origine…", systemImage: "clock.arrow.circlepath") { runner = .baseline }
+                // Bouton par bouton : sur Mac, le sens interdit se pose sur ce qui se clique.
+                let off = management == nil || library?["policy_revision"]?.string == nil
+                Button("Prévisualiser un rangement…", systemImage: "wand.and.stars") { runner = .manage }.clickDisabled(off)
+                Button("Restaurer l'état d'origine…", systemImage: "clock.arrow.circlepath") { runner = .baseline }.clickDisabled(off)
             } footer: {
                 Text("Rien n'est écrit tant qu'un aperçu n'est pas appliqué.")
             }
             .settingsRow()
-            .disabled(management == nil || library?["policy_revision"]?.string == nil)
 
-            if let active = operations.first(where: { ["queued", "running", "paused"].contains($0["operation"]?["state"]?.string ?? "") }) {
-                Section("En cours") { activeRow(active) }.settingsRow()
+            if let active = operations?.first(where: \.active) {
+                Section("En cours") { activeRow(active.item) }.settingsRow()
             }
 
-            let ready = operations.filter { $0["operation"]?["state"]?.string == "ready" && $0["activation_preview"]?.bool != true }
+            let ready = operations?.filter(\.ready) ?? []
             if !ready.isEmpty {
                 Section("Aperçus prêts") {
-                    ForEach(ready.indices, id: \.self) { index in
-                        let item = ready[index]
-                        NavigationLink { PreviewView(id: item["operation"]?["id"]?.string ?? "") } label: {
+                    ForEach(ready) { job in
+                        let item = job.item
+                        NavigationLink { PreviewView(id: job.id) } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item["profile_name"]?.string ?? "Aperçu")
                                 HStack(spacing: 6) {
@@ -71,7 +88,7 @@ struct OrganizePane: View {
                                 }
                             }
                         }
-                        .rowActions { Button("Abandonner", role: .destructive) { discarding = item } }
+                        .rowActions { Button("Abandonner", role: .destructive) { discarding = job } }
                     }
                 }
                 .settingsRow()
@@ -89,7 +106,7 @@ struct OrganizePane: View {
                                "Cet essai à blanc vérifie les éditions MusicBrainz exactes et la correspondance des plages. Il lit le catalogue et MusicBrainz, sans écrire dans les fichiers.",
                                startPreparation)
                 }
-                .disabled(preparations.contains { ["queued", "running", "paused"].contains($0["state"]?.string ?? "") })
+                .clickDisabled(preparations.contains { ["queued", "running", "paused"].contains($0["state"]?.string ?? "") })
             } header: {
                 Text("Préparation des identités")
             }
@@ -123,12 +140,7 @@ struct OrganizePane: View {
             Text(confirm?.message ?? "")
         }
         .serverAlert($alert)
-        .task {
-            while !Task.isCancelled {
-                await load()
-                try? await Task.sleep(for: .seconds(2.5))
-            }
-        }
+        .periodicRefresh(every: .seconds(2.5), using: refresh) { await load() }
     }
 
     /// Trois lignes : l'état, puis la pause et le détail chacun sur la sienne (deux boutons
@@ -140,7 +152,7 @@ struct OrganizePane: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(item["activation_preview"]?.bool == true ? "Essai à blanc d'activation" : (item["profile_name"]?.string ?? "Rangement"))
                 .font(.headline)
-            Text("\(HistoryLabels.mode(item["mode"]?.string)) · " + ((operation?["expected_work_count"]?.int ?? 0) > 0
+            Text("\(LibraryLabels.mode(item["mode"]?.string)) · " + ((operation?["expected_work_count"]?.int ?? 0) > 0
                 ? "\(operation?["completed_count"]?.int ?? 0) sur \(operation?["expected_work_count"]?.int ?? 0)"
                 : "en préparation"))
                 .font(.caption).foregroundStyle(.secondary)
@@ -166,14 +178,14 @@ struct OrganizePane: View {
             HStack {
                 Text("Dernière préparation")
                 Spacer()
-                Pill(text: ActivityLabels.state(state), color: HistoryLabels.color(state))
+                Pill(text: LibraryLabels.state(state), color: LibraryLabels.color(state))
             }
             Text("\(job["completed_count"]?.int ?? 0) sur \(job["expected_work_count"]?.int ?? 0) sorties vérifiées")
                 .font(.caption).foregroundStyle(.secondary)
             if ["queued", "running", "paused"].contains(state) {
                 HStack {
                     Button(state == "paused" ? "Reprendre" : "Pause") { control(job, state == "paused" ? "resume" : "pause") }
-                    Button("Arrêter", role: .destructive) { control(job, "stop") }.disabled(job["control_request"]?.string != "none")
+                    Button("Arrêter", role: .destructive) { control(job, "stop") }.clickDisabled(job["control_request"]?.string != "none")
                 }
                 } else if state == "ready", job["repair_summary"] != nil {
                 NavigationLink("Voir le rapport") { FindingsView(kind: .preparation, job: job) }
@@ -187,7 +199,7 @@ struct OrganizePane: View {
             HStack {
                 Text("Revérification")
                 Spacer()
-                Pill(text: ActivityLabels.state(state), color: HistoryLabels.color(state))
+                Pill(text: LibraryLabels.state(state), color: LibraryLabels.color(state))
             }
             Text("\(job["completed_count"]?.int ?? 0) sur \(job["expected_work_count"]?.int ?? 0) vérifiées · \(job["failed_count"]?.int ?? 0) échecs")
                 .font(.caption).foregroundStyle(.secondary)
@@ -205,30 +217,37 @@ struct OrganizePane: View {
     // MARK: Actions
 
     private func load() async {
-        async let operations = try? client.json("GET", "/library/management/operations?limit=20")
+        async let operations = try? client.libraryOperations(limit: 20)
         async let recovery = try? client.json("GET", "/library/management/recovery/diagnostics")
         async let readiness = try? client.json("GET", "/library/management/identity-preparations/estimate")
         async let preparations = try? client.json("GET", "/library/management/identity-preparations?limit=5")
         async let repairs = try? client.json("GET", "/library/identity-repairs?limit=10")
-        self.operations = await operations?["items"]?.array ?? self.operations
-        self.recovery = await recovery ?? self.recovery
-        self.readiness = await readiness ?? self.readiness
-        self.preparations = await preparations?["items"]?.array ?? self.preparations
-        self.repairs = await repairs?["items"]?.array ?? self.repairs
-        if management == nil { management = try? await client.json("GET", "/settings/library-management") }
-        if library == nil { library = try? await client.json("GET", "/settings/library") }
+        let management = self.management == nil ? try? await client.json("GET", "/settings/library-management") : self.management
+        let config = library == nil ? try? await client.librarySettings() : library
+        let (jobs, diagnostics, estimate, preparing, repairing) = await (operations, recovery, readiness, preparations, repairs)
+        guard !Task.isCancelled else { return }
+        self.operations = jobs ?? self.operations
+        self.recovery = diagnostics ?? self.recovery
+        self.readiness = estimate ?? self.readiness
+        self.preparations = preparing?["items"]?.array ?? self.preparations
+        self.repairs = repairing?["items"]?.array ?? self.repairs
+        self.management = management
+        library = config
+        loadError = jobs == nil || diagnostics == nil || estimate == nil || preparing == nil || repairing == nil
+            || management == nil || config == nil ? "Certains contrôles de rangement sont indisponibles." : nil
     }
 
     private func control(_ operation: JSON?, _ action: String) {
         guard let id = operation?["id"]?.string else { return }
-        run("/library/operations/\(id)/\(action)", .object(["expected_row_revision": operation?["row_revision"] ?? .null]))
+        perform { try await client.controlOperation(id, action: action, revision: operation?["row_revision"]) }
     }
 
-    private func discard(_ item: JSON) {
-        guard let id = item["operation"]?["id"]?.string else { return }
-        PreviewTokens.tokens[id] = nil
-        run("/library/management/previews/\(id)/discard",
-            .object(["expected_operation_row_revision": item["operation"]?["row_revision"] ?? .null]))
+    private func discard(_ job: LibraryOperation) {
+        guard job.ready else { return }
+        perform {
+            try await client.discardPreview(job.id, revision: job.revision)
+            PreviewTokens.shared[job.id, client.revision] = nil
+        }
     }
 
     private func resolve(_ bundle: String) {
@@ -248,37 +267,17 @@ struct OrganizePane: View {
     }
 
     private func run(_ path: String, _ body: JSON?) {
+        perform { _ = try await client.json("POST", path, body: body) }
+    }
+
+    private func perform(_ action: @escaping @MainActor () async throws -> Void) {
         Task {
             do {
-                _ = try await client.json("POST", path, body: body)
-                await load()
+                try await action()
+                await refresh.run { await load() }
             } catch {
                 alert = ServerAlert(title: "Rangement", message: error.localizedDescription)
             }
-        }
-    }
-}
-
-enum ActivityLabels {
-    static func state(_ state: String?) -> String {
-        ["queued": "En file", "running": "En cours", "pausing": "Mise en pause…", "paused": "En pause", "stopping": "Arrêt…",
-         "ready": "Prêt", "succeeded": "Réussi", "failed": "Échec", "cancelled": "Annulé", "stopped": "Arrêté"][state ?? ""]
-            ?? (state?.capitalized ?? "")
-    }
-}
-
-enum HistoryLabels {
-    static func mode(_ mode: String?) -> String {
-        ["preview": "Aperçu", "apply": "Application", "automatic_apply": "Application automatique", "undo": "Annulation",
-         "baseline_restore": "Retour à l'origine", "duplicate_resolution": "Doublons"][mode ?? ""] ?? (mode?.capitalized ?? "")
-    }
-
-    static func color(_ state: String?) -> Color {
-        switch state {
-        case "succeeded": .sage
-        case "failed", "cancelled", "stopped": .red
-        case "ready": .sky
-        default: .yellow
         }
     }
 }
@@ -340,6 +339,7 @@ struct OrganizeRunner: View {
                         ForEach(picked, id: \.id) { item in
                             Label(item.title, systemImage: "checkmark.circle.fill").foregroundStyle(Color.sage)
                                 .onTapGesture { picked.removeAll { $0.id == item.id } }
+                                .pointer()
                         }
                         ForEach(found.filter { item in !picked.contains { $0.id == item.id } }, id: \.id) { item in
                             Button { picked.append((item.id, item.title)) } label: {
@@ -399,7 +399,7 @@ struct OrganizeRunner: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if creating { ProgressView() } else {
-                        Button("Générer l'aperçu") { create() }.disabled(selection == nil || created != nil)
+                        Button("Générer l'aperçu") { create() }.clickDisabled(selection == nil || created != nil)
                     }
                 }
             }
@@ -437,21 +437,21 @@ struct OrganizeRunner: View {
 
     private func find() async {
         let query = search.trimmingCharacters(in: .whitespaces)
-        guard scope != "roots", query.count >= 2,
-              let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { found = []; return }
+        guard scope != "roots", query.count >= 2 else { found = []; return }
+        let filter = [URLQueryItem(name: "q", value: query)]
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled else { return }
         switch scope {
         case "albums":
-            let page = try? await client.json("GET", "/library/albums?limit=12&sort=name&q=\(encoded)")
+            let page = try? await client.json("GET", "/library/albums?limit=12&sort=name", query: filter)
             found = (page?["items"]?.array ?? []).map { ($0["id"]?.string ?? "", $0["title"]?.string ?? "",
                                                            $0["artist_name"]?.string ?? "") }
         case "artists":
-            let page = try? await client.json("GET", "/library/artists?limit=12&sort=name&order=asc&scope=album_artists&q=\(encoded)")
+            let page = try? await client.json("GET", "/library/artists?limit=12&sort=name&order=asc&scope=album_artists", query: filter)
             found = (page?["items"]?.array ?? []).map { ($0["id"]?.string ?? "", $0["name"]?.string ?? "",
                                                            "\($0["album_count"]?.int ?? 0) albums") }
         default:
-            let page = try? await client.json("GET", "/library/tracks?limit=12&sort=title&q=\(encoded)")
+            let page = try? await client.json("GET", "/library/tracks?limit=12&sort=title", query: filter)
             found = (page?["items"]?.array ?? []).map { ($0["id"]?.string ?? "", $0["title"]?.string ?? "",
                                                            "\($0["artist_name"]?.string ?? "") · \($0["album_title"]?.string ?? "")") }
         }
@@ -485,7 +485,7 @@ struct OrganizeRunner: View {
                 }
                 let result = try await client.json("POST", path, body: .object(body))
                 if let id = result["job_id"]?.string {
-                    PreviewTokens.tokens[id] = result["preview_token"]?.string
+                    PreviewTokens.shared[id, client.revision] = result["preview_token"]?.string
                     created = id
                 }
             } catch {
@@ -505,6 +505,11 @@ struct PreviewView: View {
     @Environment(\.client) private var client
     @Environment(\.dismiss) private var dismiss
     @State private var detail: JSON?
+    @State private var loadError: String?
+    @State private var itemsError: String?
+    @State private var itemsRequest: UUID?
+    @State private var refresh = RefreshCoordinator()
+    @State private var busy = false
     @State private var items: [JSON] = []
     @State private var cursor: String?
     @State private var hasMore = true
@@ -517,6 +522,9 @@ struct PreviewView: View {
 
     var body: some View {
         List {
+            if detail == nil || loadError != nil {
+                LoadStatusRow(loadError) { await refresh.run { await load() } }.settingsRow()
+            }
             if let detail {
                 let summary = detail["summary"]
                 Section {
@@ -551,6 +559,7 @@ struct PreviewView: View {
                         Text("Bloqués").tag("blocked")
                     }
                     .pickerStyle(.segmented)
+                    if let itemsError { LoadStatusRow(itemsError, retry: loadItems) }
                     ForEach(items.indices, id: \.self) { index in
                         NavigationLink { PlanItemView(item: items[index]) } label: { planRow(items[index]) }
                             .onAppear { if index == items.count - 1, hasMore { Task { await loadItems() } } }
@@ -559,12 +568,10 @@ struct PreviewView: View {
                     Text("Fichiers")
                 }
                 .settingsRow()
-            } else {
-                ProgressView().listRowBackground(Color.clear)
             }
         }
         .settingsStyle()
-        .navigationTitle(HistoryLabels.mode(detail?["mode"]?.string))
+        .navigationTitle(LibraryLabels.mode(detail?["mode"]?.string))
         .inlineTitle()
         .safeAreaInset(edge: .bottom) { footer }
         .alert("Taper \(confirmationPhrase) pour appliquer", isPresented: $applying) {
@@ -582,18 +589,12 @@ struct PreviewView: View {
             OperationDetailView(id: $0.value.string ?? "")
         }
         .serverAlert($alert)
-        .task {
-            while !Task.isCancelled {
-                detail = try? await client.json("GET", "/library/management/previews/\(id)")
-                if items.isEmpty { await loadItems() }
-                await ensureToken()
-                let state = detail?["state"]?.string ?? ""
-                if detail?["ready_for_confirmation"]?.bool == true || detail?["stale"]?.bool == true || detail?["expired"]?.bool == true
-                    || ["failed", "cancelled", "discarded", "stopped", "succeeded"].contains(state) { break }
-                try? await Task.sleep(for: .seconds(2))
-            }
+        .periodicRefresh(every: .seconds(2), using: refresh) {
+            if preview?.finished != true { await load() }
         }
         .onChange(of: eligibility) {
+            itemsRequest = nil
+            itemsError = nil
             items = []
             cursor = nil
             hasMore = true
@@ -601,9 +602,23 @@ struct PreviewView: View {
         }
     }
 
-    private var eligibleCount: Int {
-        (detail?["summary"]?["eligible_count"]?.int ?? 0) + (detail?["summary"]?["warning_count"]?.int ?? 0)
+    private func load() async {
+        do {
+            let value = try await client.json("GET", "/library/management/previews/\(id)")
+            guard case .object = value else { throw URLError(.cannotParseResponse) }
+            guard !Task.isCancelled else { return }
+            detail = value
+            if items.isEmpty { await loadItems() }
+            guard !Task.isCancelled else { return }
+            try await ensureToken()
+            if !Task.isCancelled { loadError = nil }
+        } catch {
+            if !Task.isCancelled { loadError = error.localizedDescription }
+        }
     }
+
+    private var preview: LibraryPreview? { detail.map { LibraryPreview(detail: $0) } }
+    private var eligibleCount: Int { preview?.eligibleCount ?? 0 }
 
     private var applyTitle: String {
         switch detail?["mode"]?.string {
@@ -615,22 +630,21 @@ struct PreviewView: View {
     }
 
     private var canApply: Bool {
-        guard let detail else { return false }
-        return detail["ready_for_confirmation"]?.bool == true && detail["stale"]?.bool != true && detail["expired"]?.bool != true
-            && (detail["proposed_settings_revision"] == nil || detail["proposed_settings_revision"] == .null)
-            && eligibleCount > 0 && PreviewTokens.tokens[id] != nil
+        !busy && loadError == nil && preview?.canApply == true && PreviewTokens.shared[id, client.revision] != nil
     }
 
     private var footer: some View {
         HStack {
             Button("Abandonner", role: .destructive) { discarding = true }
-                .disabled(detail?["state"]?.string != "ready")
+                .pointer()
+                .clickDisabled(busy || loadError != nil || detail?["state"]?.string != "ready")
             Spacer()
             Button { typed = ""; applying = true } label: {
                 Text(eligibleCount > 0 ? "\(applyTitle) (\(eligibleCount))" : applyTitle).foregroundStyle(Color.base100)
             }
             .buttonStyle(.glassProminent)
-            .disabled(!canApply)
+            .pointer()
+            .clickDisabled(!canApply)
         }
         .padding()
         .background(.ultraThinMaterial)
@@ -664,37 +678,49 @@ struct PreviewView: View {
     }
 
     private func loadItems() async {
+        guard itemsRequest == nil else { return }
+        let request = UUID()
+        itemsRequest = request
+        defer { if itemsRequest == request { itemsRequest = nil } }
         var path = "/library/management/previews/\(id)/items?limit=50"
         if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .alphanumerics) { path += "&cursor=\(encoded)" }
         if eligibility != "all" { path += "&eligibility=\(eligibility)" }
-        guard let page = try? await client.json("GET", path) else { return }
-        items += page["items"]?.array ?? []
-        cursor = page["next_cursor"]?.string
-        hasMore = cursor != nil
-    }
-
-    /// Sans jeton (aperçu ouvert dans une autre session), on en redemande un.
-    private func ensureToken() async {
-        guard PreviewTokens.tokens[id] == nil, detail?["ready_for_confirmation"]?.bool == true,
-              detail?["stale"]?.bool != true, detail?["expired"]?.bool != true else { return }
-        if let result = try? await client.json("POST", "/library/management/previews/\(id)/reissue") {
-            PreviewTokens.tokens[id] = result["preview_token"]?.string
+        do {
+            let page = try await client.json("GET", path)
+            guard !Task.isCancelled, request == itemsRequest else { return }
+            guard let rows = page["items"]?.array else { throw URLError(.cannotParseResponse) }
+            let next = page["next_cursor"]?.string
+            if let next, next == cursor || rows.isEmpty { throw URLError(.cannotParseResponse) }
+            items += rows
+            cursor = next
+            hasMore = next != nil
+            itemsError = nil
+        } catch {
+            if !Task.isCancelled, request == itemsRequest { itemsError = error.localizedDescription }
         }
     }
 
+    private func ensureToken() async throws {
+        guard PreviewTokens.shared[id, client.revision] == nil, preview?.canApply == true else { return }
+        let result = try await client.json("POST", "/library/management/previews/\(id)/reissue")
+        guard let token = result["preview_token"]?.string, !token.isEmpty else { throw URLError(.cannotParseResponse) }
+        guard !Task.isCancelled else { return }
+        PreviewTokens.shared[id, client.revision] = token
+    }
+
     private func apply() {
-        guard typed == confirmationPhrase, let token = PreviewTokens.tokens[id] else {
+        guard canApply else { return }
+        guard typed == confirmationPhrase, let token = PreviewTokens.shared[id, client.revision] else {
             alert = ServerAlert(title: "Rien n'a été écrit", message: "Tape exactement \(confirmationPhrase) pour appliquer.")
             return
         }
         typed = ""
+        busy = true
         Task {
+            defer { busy = false }
             do {
-                let operation = try await client.json("POST", "/library/management/previews/\(id)/apply", body: .object([
-                    "preview_token": .string(token), "expected_operation_row_revision": detail?["operation_row_revision"] ?? .null,
-                    "idempotency_key": .string(UUID().uuidString.lowercased()), "confirmation": .bool(true),
-                ]))
-                PreviewTokens.tokens[id] = nil
+                let operation = try await client.applyPreview(id, token: token, revision: detail?["operation_row_revision"])
+                PreviewTokens.shared[id, client.revision] = nil
                 applied = operation["id"]?.string
             } catch {
                 alert = ServerAlert(title: "Application refusée", message: error.localizedDescription)
@@ -703,11 +729,13 @@ struct PreviewView: View {
     }
 
     private func discard() {
+        guard !busy, detail?["state"]?.string == "ready", loadError == nil else { return }
+        busy = true
         Task {
+            defer { busy = false }
             do {
-                _ = try await client.json("POST", "/library/management/previews/\(id)/discard",
-                                          body: .object(["expected_operation_row_revision": detail?["operation_row_revision"] ?? .null]))
-                PreviewTokens.tokens[id] = nil
+                try await client.discardPreview(id, revision: detail?["operation_row_revision"])
+                PreviewTokens.shared[id, client.revision] = nil
                 dismiss()
             } catch {
                 alert = ServerAlert(title: "Impossible d'abandonner", message: error.localizedDescription)

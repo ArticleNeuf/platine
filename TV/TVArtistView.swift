@@ -11,17 +11,16 @@ struct TVArtistView: View {
 
     @Environment(\.client) private var client
     @Environment(Player.self) private var player
-    @State private var info: Artist?
-    @State private var discography: Discography?
-    @State private var topSongs: [TopSong]?
-    @State private var topAlbums: [TopAlbum] = []
-    @State private var similar: [SimilarArtist] = []
-    @State private var bio: String?
-    /// Ses morceaux phares qu'on a, dans l'ordre du classement : nil tant qu'on cherche.
-    @State private var owned: [Track]? { didSet { ownedKeys = Set((owned ?? []).map { Discography.titleKey($0.title) }) } }
-    /// Les titres qu'on a, rapprochés une fois : pas à chaque carte et à chaque rendu.
-    @State private var ownedKeys: Set<String> = []
-    @State private var followed = false
+    @State private var details = ArtistDetails()
+    private var info: Artist? { details.info }
+    private var discography: Discography? { details.discography }
+    private var topSongs: [TopSong]? { details.topSongs }
+    private var followed: Bool { details.followed }
+    private var topAlbums: [TopAlbum] { details.topAlbums }
+    private var similar: [SimilarArtist] { details.similar ?? [] }
+    private var bio: String? { details.bio ?? nil }
+    private var owned: [Track]? { details.tracks }
+    private var ownedKeys: Set<String> { details.ownedKeys }
     @State private var scrolled = false
     @State private var blurred: UIImage?
     @State private var asking: PanelRequest?
@@ -70,7 +69,15 @@ struct TVArtistView: View {
         }
         .fullScreenCover(isPresented: $readsBio) { BioView(name: artist.name, text: bio ?? "") }
         .toolbar(.hidden, for: .navigationBar)
-        .task { await DroppedNeedle.$fromDisk.withValue(true) { await load() }; await load() }
+        .task(id: artist.id) {
+            #if DEBUG
+            if DebugScreen.slow { try? await Task.sleep(for: .seconds(30)) }
+            #endif
+            guard !Task.isCancelled else { return }
+            let model = ArtistDetails()
+            details = model
+            await model.load(artist, using: client, includeConcerts: false)
+        }
     }
 
     // MARK: En-tête
@@ -164,7 +171,7 @@ struct TVArtistView: View {
                                 RoundedRectangle(cornerRadius: 14).fill(.white.opacity(0.1)).frame(width: 560, height: 114)
                             }
                         }
-                        .pulsing()
+                        .skeletonPulse()
                     }
                 }
                 if let topSongs, !topSongs.isEmpty {
@@ -210,7 +217,7 @@ struct TVArtistView: View {
                     RoundedRectangle(cornerRadius: 14).fill(.white.opacity(0.1)).frame(width: side, height: side)
                 }
             }
-            .pulsing()
+            .skeletonPulse()
         }
         .padding(.leading, Self.margin)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -400,64 +407,7 @@ struct TVArtistView: View {
     }
 
     private func toggleFollow() {
-        let wanted = !followed
-        followed = wanted
-        Task {
-            if let status = try? await client.follow(artist.id, wanted) { followed = status.followed } else { followed = !wanted }
-        }
-    }
-
-    // MARK: Chargement
-
-    /// Chaque partie s'affiche dès qu'elle arrive.
-    private func load() async {
-        async let info: Void = loadInfo()
-        async let rest: Void = loadRest()
-        async let songs: Void = loadSongs()
-        async let releases: Void = loadReleases()
-        _ = await (info, rest, songs, releases)
-        owned = await ownedSongs()
-    }
-
-    private func loadInfo() async {
-        guard let found = try? await client.artist(artist.id) else { return }
-        info = found
-        followed = found.followed ?? false
-    }
-
-    private func loadRest() async {
-        async let similar = try? await client.similarArtists(to: artist.id)
-        async let bio = try? await client.extended(artist.id)
-        async let albums = try? await client.topAlbums(of: artist.id)
-        if let found = await similar { self.similar = found.similarArtists }
-        if let found = await bio { self.bio = found.description }
-        if let found = await albums { topAlbums = found.albums }
-    }
-
-    private func loadSongs() async {
-        if let found = try? await client.topSongs(of: artist.id) { topSongs = found.songs }
-    }
-
-    private func loadReleases() async {
-        if let found = try? await client.releases(of: artist.id) { discography = Discography(found) }
-    }
-
-    /// Ses morceaux phares qu'on a en local, une fois chacun, dans l'ordre du classement.
-    private func ownedSongs() async -> [Track] {
-        guard let topSongs, let discography else { return [] }
-        let releases = (discography.albums + discography.eps + discography.singles).filter { $0.inLibrary == true }
-        var local: [Track] = []
-        for release in releases.prefix(12) {
-            let album = release.album(by: artist)
-            if let tracks = try? await client.tracks(of: album.musicbrainzId) { local += tracks.map { $0.track(in: album) } }
-        }
-        var seen = Set<String>()
-        return topSongs.compactMap { song in
-            let key = Discography.titleKey(song.title)
-            guard !seen.contains(key), let track = local.first(where: { Discography.titleKey($0.title) == key }) else { return nil }
-            seen.insert(key)
-            return track
-        }
+        details.toggleFollow(artist, using: client, includeConcerts: false)
     }
 }
 

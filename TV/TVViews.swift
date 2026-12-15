@@ -67,7 +67,10 @@ struct TVNowPlaying: View {
             #endif
             if !Task.isCancelled, player.isPlaying { idle = true }
         }
-        .task(id: client.token) { await hearts.load(client) }
+        .task(id: client.revision) {
+            hearts = Hearts()
+            await hearts.load(client)
+        }
         #if DEBUG
         // `-platineInfo YES` : le panneau « Infos » ouvert, pour les captures.
         .task { if UserDefaults.standard.bool(forKey: "platineInfo") { try? await Task.sleep(for: .seconds(8)); info = true } }
@@ -341,7 +344,7 @@ struct TVNowPlaying: View {
             Group {
                 round("shuffle", "shuffle") { player.shuffleUpcoming() }
                 round(player.repeatMode == .one ? "repeat.1" : "repeat", "repeat") {
-                    player.repeatMode = switch player.repeatMode { case .off: .all; case .all: .one; case .one: .off }
+                    player.cycleRepeat()
                 }
             }
             .opacity(queue && !lyrics ? 1 : 0)
@@ -381,7 +384,7 @@ struct TVNowPlaying: View {
         let focused = focus == .control("progress")
         return TimelineView(.animation(paused: !player.isPlaying)) { _ in
             let position = player.isPlaying ? player.livePosition : player.elapsed
-            let fraction = player.duration > 0 ? min(max(position / player.duration, 0), 1) : 0
+            let fraction = PlaybackProgress.fraction(at: position, duration: player.duration)
             GeometryReader { geometry in
                 let width = geometry.size.width
                 let x = width * fraction
@@ -680,6 +683,7 @@ private struct PanelButton: ViewModifier {
 private final class Hearts {
     private static let name = "Coups de cœur"
     private var playlist: String?
+    private var saving = false
     /// L'identifiant du morceau, et celui de sa ligne dans la playlist (pour l'en retirer).
     private var entries: [String: String] = [:]
 
@@ -687,23 +691,39 @@ private final class Hearts {
 
     func load(_ client: DroppedNeedle) async {
         guard let found = try? await client.playlists().playlists.first(where: { $0.name == Self.name && $0.isOwner != false }),
-              let detail = try? await client.playlist(found.id) else { return }
+              let detail = try? await client.playlist(found.id), client.cache.isValid, !Task.isCancelled else { return }
         playlist = found.id
         entries = Dictionary(detail.tracks.compactMap { entry in entry.trackSourceId.map { ($0, entry.id) } }, uniquingKeysWith: { first, _ in first })
     }
 
     func toggle(_ track: Track, _ client: DroppedNeedle) async {
-        if let entry = entries[track.id], let playlist {
-            entries[track.id] = nil
-            try? await client.removeTrack(entry, from: playlist)
-            return
+        guard !saving, client.cache.isValid else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            if let entry = entries[track.id], let playlist {
+                try await client.removeTrack(entry, from: playlist)
+                guard client.cache.isValid, !Task.isCancelled else { return }
+                entries[track.id] = nil
+                NavigationSummary.shared.playlistsChanged()
+                return
+            }
+            if playlist == nil {
+                let created = try await client.createPlaylist(Self.name)
+                guard client.cache.isValid, !Task.isCancelled else { return }
+                playlist = created.id
+                NavigationSummary.shared.playlistsChanged()
+            }
+            guard let playlist else { return }
+            try await client.add([track], to: playlist)
+            guard client.cache.isValid, !Task.isCancelled else { return }
+            NavigationSummary.shared.playlistsChanged()
+            // L'identifiant de la ligne, pour pouvoir la retirer.
+            await load(client)
+        } catch {
+            // Le serveur peut avoir appliqué le changement avant la panne.
+            if client.cache.isValid, !Task.isCancelled { await load(client) }
         }
-        if playlist == nil { playlist = try? await client.createPlaylist(Self.name).id }
-        guard let playlist else { return }
-        entries[track.id] = ""
-        try? await client.add([track], to: playlist)
-        // L'identifiant de la ligne, pour pouvoir la retirer.
-        await load(client)
     }
 }
 
@@ -728,9 +748,7 @@ struct TVGridCell<Artwork: View>: View {
             artwork
                 .frame(width: Self.side, height: Self.side)
                 .clipShape(.rect(cornerRadius: 12))
-                .scaleEffect(focused ? 1.08 : 1)
-                .shadow(color: .black.opacity(focused ? 0.55 : 0), radius: focused ? 24 : 0, y: focused ? 16 : 0)
-                .animation(.easeOut(duration: 0.18), value: focused)
+                .focusLift(focused: focused)
                 .padding(.vertical, Self.lift)
             Text(title).font(.system(size: 24, weight: .medium)).lineLimit(1)
             if let subtitle { Text(subtitle).font(.system(size: 21)).foregroundStyle(.secondary).lineLimit(1) }
@@ -753,7 +771,7 @@ struct TVGridSkeleton: View {
                         Capsule().fill(Color.base300).frame(width: 170, height: 20)
                         Capsule().fill(Color.base300).frame(width: 110, height: 16)
                     }
-                    .pulsing()
+                    .skeletonPulse()
                 }
             }
             .padding(.horizontal, 80)

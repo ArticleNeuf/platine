@@ -21,70 +21,33 @@ struct LoginView: View {
             // Sur iPad, le formulaire garde une largeur de téléphone.
             let side = min(geometry.size.width, 520) * 1.25
             ScrollView {
-                VStack(spacing: 22) {
-                    VStack(spacing: 6) {
-                        Text("Platine").font(.display(48, relativeTo: .largeTitle))
-                        Text("Ta platine pour DroppedNeedle").font(.subheadline).foregroundStyle(.secondary)
+                LoginForm("Platine", subtitle: "Ta platine pour DroppedNeedle", button: "Poser l'aiguille",
+                          busy: working, error: error, submit: signIn) {
+                    LoginField(.server) {
+                        TextField("Serveur", text: $session.server)
+                            .focused($focus, equals: .server)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .username }
                     }
-                    .padding(.bottom, 10)
-
-                    VStack(spacing: 0) {
-                        field("server.rack") {
-                            TextField("Serveur", text: $session.server)
-                                .keyboardType(.URL)
-                                .textContentType(.URL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .focused($focus, equals: .server)
-                                .submitLabel(.next)
-                                .onSubmit { focus = .username }
-                        }
-                        separator
-                        field("person.fill") {
-                            TextField("Identifiant", text: $username)
-                                .textContentType(.username)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .focused($focus, equals: .username)
-                                .submitLabel(.next)
-                                .onSubmit { focus = .password }
-                        }
-                        separator
-                        field("lock.fill") {
-                            SecureField("Mot de passe", text: $password)
-                                .textContentType(.password)
-                                .focused($focus, equals: .password)
-                                .submitLabel(.go)
-                                .onSubmit(signIn)
-                        }
+                    LoginField(.username) {
+                        TextField("Identifiant", text: $username)
+                            .focused($focus, equals: .username)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .password }
                     }
-                    #if !os(tvOS)
-                    // Sur Apple TV, les champs ont déjà leur propre fond sous le focus.
-                    .glassEffect(.regular, in: .rect(cornerRadius: 22))
-                    #endif
-
-                    if let error {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(.yellow)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    LoginField(.password) {
+                        SecureField("Mot de passe", text: $password)
+                            .focused($focus, equals: .password)
+                            .submitLabel(.go)
+                            .onSubmit(signIn)
                     }
-
-                    Button(action: signIn) {
-                        Group {
-                            if working { ProgressView().tint(Color.base100) } else { Text("Poser l'aiguille").font(.headline) }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 30)
+                } footer: {
+                    if session.previous != nil {
+                        Button("Annuler") { session.cancelAdding() }
+                            .buttonStyle(.borderless).pointer()
+                            .disabled(working)
                     }
-                    .buttonStyle(.glassProminent)
-                    .tint(Color.sage)
-                    .foregroundStyle(Color.base100)
-                    .controlSize(.large)
-                    // Toujours en sauge, lisible : grisé, le verre rendait le texte illisible (surtout sur Mac).
-                    // `signIn` ignore déjà un formulaire incomplet.
-                    .disabled(working)
                 }
-                .padding(.horizontal, 24)
                 .frame(maxWidth: 520)
                 .padding(.top, side * 0.62)
                 .padding(.bottom, 40)
@@ -119,22 +82,6 @@ struct LoginView: View {
             try? await Task.sleep(for: .seconds(0.6))
             withAnimation(.spring(duration: 1.4, bounce: 0.15)) { playing = true }
         }
-    }
-
-    private func field(_ symbol: String, @ViewBuilder content: () -> some View) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol).foregroundStyle(Color.sage).frame(width: 22)
-            content()
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
-    }
-
-    @ViewBuilder
-    private var separator: some View {
-        #if !os(tvOS)
-        Rectangle().fill(.white.opacity(0.08)).frame(height: 0.5).padding(.leading, 54)
-        #endif
     }
 
     private func signIn() {

@@ -16,20 +16,15 @@ struct TrackRow<Accessory: View>: View {
     var body: some View {
         let isCurrent = player.current == track
         Button(action: action) {
-            HStack(spacing: 12) {
+            MediaRow(title: track.title, subtitle: leading == nil ? track.artist : nil,
+                     titleFont: .body, titleColor: isCurrent ? .sage : .primary) {
                 if let leading {
                     Text(leading).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                         .frame(minWidth: 24)
                 } else {
                     Cover(path: track.cover, size: 44 * TV.scale)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).oneLine().foregroundStyle(isCurrent ? Color.sage : .primary)
-                    if leading == nil {
-                        Text(track.artist).font(.subheadline).foregroundStyle(.secondary).oneLine()
-                    }
-                }
-                Spacer(minLength: 0)
+            } accessory: {
                 if isCurrent {
                     Image(systemName: "waveform")
                         .foregroundStyle(Color.sage)
@@ -37,7 +32,6 @@ struct TrackRow<Accessory: View>: View {
                 }
                 accessory
             }
-            .contentShape(.rect)
         }
         .rowButton()
         .listRowBackground(Color.clear)
@@ -51,14 +45,15 @@ struct TrackRow<Accessory: View>: View {
                     player.enqueue([track], using: client)
                 }
                 Button("Ajouter à une playlist…", systemImage: "music.note.list") { addsToPlaylist = true }
+                let artist = ArtistDirectory.shared.ref(id: track.artistID, named: track.artist)
                 if let album = track.albumID {
                     NavigationLink(value: LocalAlbum(musicbrainzId: album, name: track.album, artistName: track.artist,
-                                                     artistMbid: ArtistDirectory.shared.ref(id: track.artistID, named: track.artist)?.id,
+                                                     artistMbid: artist?.id,
                                                      year: nil, trackCount: nil, primaryFormat: nil, coverUrl: track.cover)) {
                         Label("Aller à l'album", systemImage: "square.stack")
                     }
                 }
-                if let artist = ArtistDirectory.shared.ref(id: track.artistID, named: track.artist) {
+                if let artist {
                     NavigationLink(value: artist) {
                         Label("Aller à l'artiste", systemImage: "music.microphone")
                     }
@@ -214,16 +209,11 @@ struct AlbumRow<Accessory: View>: View {
     @ViewBuilder var accessory: Accessory
 
     var body: some View {
-        HStack(spacing: 12) {
-            Cover(path: cover)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline).oneLine()
-                Text(subtitle).font(.subheadline).foregroundStyle(.secondary).oneLine()
-                if let detail {
-                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
-            }
-            Spacer(minLength: 0)
+        MediaRow(title: title, subtitle: subtitle, spacing: CollectionRowLayout.album.spacing) {
+            Cover(path: cover, size: CollectionRowLayout.album.width)
+        } detail: {
+            if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+        } accessory: {
             accessory
         }
         .listRowBackground(Color.clear)
@@ -248,7 +238,7 @@ struct RequestButton: View {
         case _ where alreadyThere:
             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
         case .idle:
-            Button("Demander") { send() }.buttonStyle(.bordered).controlSize(.small)
+            Button("Demander") { send() }.buttonStyle(.bordered).controlSize(.small).pointer()
         case .sending:
             ProgressView()
         case .done:
@@ -257,6 +247,7 @@ struct RequestButton: View {
             Button { send() } label: { Image(systemName: "exclamationmark.triangle") }
                 .foregroundStyle(.red)
                 .help(message)
+                .pointer()
         }
     }
 
@@ -284,6 +275,7 @@ struct Loaded<Value, Content: View>: View {
     @ViewBuilder var content: (Value) -> Content
 
     @SwiftUI.State private var result: Result<Value, Error>?
+    @SwiftUI.State private var refresh = RefreshCoordinator()
 
     var body: some View {
         Group {
@@ -315,16 +307,21 @@ struct Loaded<Value, Content: View>: View {
     }
 
     private func reload() async {
-        // D'abord la dernière réponse gardée sur l'appareil, affichée aussitôt ; puis le serveur.
-        if result == nil, let saved = try? await DroppedNeedle.$fromDisk.withValue(true, operation: { try await load() }) {
-            result = .success(saved)
-        }
-        do {
-            result = .success(try await load())
-        } catch {
-            // Hors ligne, la page gardée reste plutôt que l'erreur.
-            if case .success = result { return }
-            result = .failure(error)
+        await refresh.run {
+            await CachedLoad.run(fromDisk: {
+                if result == nil, let saved = try? await load(), !Task.isCancelled {
+                    result = .success(saved)
+                }
+            }, refresh: {
+                do {
+                    let value = try await load()
+                    if !Task.isCancelled { result = .success(value) }
+                } catch {
+                    if Task.isCancelled { return }
+                    if case .success = result { return }
+                    result = .failure(error)
+                }
+            })
         }
     }
 }

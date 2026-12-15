@@ -46,7 +46,7 @@ struct TVCollectionPage<Art: View, Rows: View, Actions: View>: View {
                                     .padding(.leading, 86)
                                     .frame(height: 90, alignment: .leading)
                             }
-                            .pulsing()
+                            .skeletonPulse()
                         }
                     }
                         .padding(.top, 40)

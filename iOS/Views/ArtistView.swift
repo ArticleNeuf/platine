@@ -7,19 +7,18 @@ struct ArtistView: View {
 
     @Environment(\.client) private var client
     @Environment(Player.self) private var player
-    @State private var info: Artist?
-    @State private var infoLoaded = false
-    // nil tant que ce n'est pas arrivé : la page montre un squelette à la place.
-    @State private var discography: Discography?
-    /// Les plus gros morceaux qu'on a de l'artiste, une fois chacun.
-    @State private var thisIs: [Track]?
-    @State private var topSongs: [TopSong]?
-    @State private var similar: [SimilarArtist]?
-    @State private var concerts: Concerts?
-    /// La biographie : nil tant qu'elle n'est pas arrivée.
-    @State private var bio: String??
-    @State private var topAlbum: TopAlbum?
-    @State private var followed = false
+    @State private var details = ArtistDetails()
+    private var info: Artist? { details.info }
+    private var discography: Discography? { details.discography }
+    private var topSongs: [TopSong]? { details.topSongs }
+    private var followed: Bool { details.followed }
+    private var infoLoaded: Bool { details.infoLoaded }
+    private var thisIs: [Track]? { details.tracks }
+    private var similar: [SimilarArtist]? { details.similar }
+    private var concerts: Concerts? { details.concerts }
+    private var bio: String?? { details.bio }
+    private var topAlbum: TopAlbum? { details.topAlbums.first }
+    private var owned: [Release] { details.owned }
     @State private var shuffling = false
     @State private var expandsBio = false
 
@@ -111,15 +110,18 @@ struct ArtistView: View {
                     Label("Radio", systemImage: "dot.radiowaves.left.and.right")
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(followed ? "Suivi" : "Suivre", systemImage: followed ? "checkmark" : "plus") {
-                    toggleFollow()
-                }
-            }
         }
         #endif
         // La page gardée sur l'appareil d'abord, puis le serveur.
-        .task { await DroppedNeedle.$fromDisk.withValue(true) { await load() }; await load() }
+        .task(id: artist.id) {
+            #if DEBUG
+            if DebugScreen.slow { try? await Task.sleep(for: .seconds(30)) }
+            #endif
+            guard !Task.isCancelled else { return }
+            let model = ArtistDetails()
+            details = model
+            await model.load(artist, using: client, includeConcerts: true)
+        }
     }
 
     /// La photo en tête : plus basse, toutes proportions gardées, sur la télé.
@@ -133,61 +135,98 @@ struct ArtistView: View {
         info?.thumbUrl ?? info?.image ?? DroppedNeedle.artistImage(artist.id)
     }
 
+    /// L'image de l'en-tête. Pas d'image avant la fiche : elle en choisit souvent une autre, qui
+    /// remplacerait la première.
+    private var heroImage: some View {
+        Cover(path: infoLoaded ? info?.fanartUrl ?? artistImage : nil, size: nil, radius: 0, fills: true)
+            .skeletonPulse(!infoLoaded)
+    }
+
+    #if os(tvOS)
     private var header: some View {
         ZStack(alignment: .bottomLeading) {
-            // Pas d'image avant la fiche : elle en choisit souvent une autre, qui remplacerait la première.
-            Cover(path: infoLoaded ? info?.fanartUrl ?? artistImage : nil, size: nil, radius: 0, fills: true)
-                .pulsing(!infoLoaded)
+            heroImage
                 .frame(maxWidth: .infinity)
                 .frame(height: Self.heroHeight)
                 .clipped()
             LinearGradient(colors: [.clear, .base100], startPoint: .center, endPoint: .bottom)
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(artist.name).font(.display(34, relativeTo: .largeTitle)).lineLimit(2)
-                    if let tags = info?.tags, !tags.isEmpty {
-                        Text(tags.prefix(3).joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
-                    } else if !infoLoaded {
-                        SkeletonLine(width: 180, height: 12).padding(.vertical, 3)
-                    }
-                }
-                Spacer()
-                Button { shuffleLibrary() } label: {
-                    Group {
-                        if shuffling { ProgressView().tint(Color.base100) } else { Image(systemName: "play.fill") }
-                    }
-                    .font(.title2)
-                    .frame(width: 56 * TV.scale, height: 56 * TV.scale)
-                    .background(Color.sage, in: .circle)
-                    .foregroundStyle(Color.base100)
-                }
-                .cardButton()
-                .accessibilityLabel("Lecture aléatoire de sa discothèque")
-                .disabled(owned.isEmpty)
-                #if os(tvOS)
-                // La barre d'outils de l'iPhone n'apparaît pas sur la page à image de l'Apple TV.
-                HStack(spacing: 24) {
-                    NavigationLink(value: Route("radio-artist-\(artist.id)") {
-                        RadioView(seedType: "artist", seedID: artist.id, title: artist.name)
-                    }) {
-                        Label("Radio", systemImage: "dot.radiowaves.left.and.right")
-                    }
-                    Button(followed ? "Suivi" : "Suivre", systemImage: followed ? "checkmark" : "plus") { toggleFollow() }
-                }
-                .buttonStyle(.glass)
-                .padding(.leading, 24)
-                #endif
-            }
-            .padding()
-            #if os(tvOS)
-            .padding(.horizontal, 80)
-            #endif
+            headerContent
+                .padding()
+                .padding(.horizontal, 80)
         }
         .frame(height: Self.heroHeight)
-        #if os(tvOS)
         // Jusqu'aux bords de l'écran, sous les marges de tvOS ; le texte reste aligné sur la page.
         .padding(.horizontal, -80)
-        #endif
+    }
+    #else
+    /// Comme les fiches de Projecteur : la photo déborde sous l'en-tête et s'efface lentement derrière
+    /// le premier rayon, qui remonte d'autant ; coupée au ras du nom, son dégradé s'arrêtait trop tôt.
+    private var header: some View {
+        Color.clear
+            .frame(height: Self.heroHeight)
+            .heroBackdrop(bleed: 160, fade: 300) {
+                heroImage.overlay {
+                    // Le nom reste lisible sur une photo claire.
+                    LinearGradient(colors: [.clear, .base100.opacity(0.7)], startPoint: .center, endPoint: .bottom)
+                }
+            }
+            .overlay(alignment: .bottomLeading) { headerContent.padding() }
+            .padding(.bottom, -12)
+    }
+    #endif
+
+    private var headerContent: some View {
+        HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(artist.name).font(.display(34, relativeTo: .largeTitle)).lineLimit(2)
+                if let tags = info?.tags, !tags.isEmpty {
+                    Text(tags.prefix(3).joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                } else if !infoLoaded {
+                    SkeletonLine(width: 180, height: 12).padding(.vertical, 3)
+                }
+                #if !os(tvOS)
+                followButton.padding(.top, 10)
+                #endif
+            }
+            Spacer()
+            Button { shuffleLibrary() } label: {
+                Group {
+                    if shuffling { ProgressView().tint(Color.base100) } else { Image(systemName: "play.fill") }
+                }
+                .font(.title2)
+                .frame(width: 56 * TV.scale, height: 56 * TV.scale)
+                .background(Color.sage, in: .circle)
+                .foregroundStyle(Color.base100)
+            }
+            .cardButton()
+            .accessibilityLabel("Lecture aléatoire de sa discothèque")
+            .clickDisabled(owned.isEmpty)
+            #if os(tvOS)
+            // La barre d'outils de l'iPhone n'apparaît pas sur la page à image de l'Apple TV.
+            HStack(spacing: 24) {
+                NavigationLink(value: Route("radio-artist-\(artist.id)") {
+                    RadioView(seedType: "artist", seedID: artist.id, title: artist.name)
+                }) {
+                    Label("Radio", systemImage: "dot.radiowaves.left.and.right")
+                }
+                Button(followed ? "Suivi" : "Suivre", systemImage: followed ? "heart.fill" : "heart") { toggleFollow() }
+            }
+            .buttonStyle(.glass)
+            .padding(.leading, 24)
+            #endif
+        }
+    }
+
+    /// « Suivre » en cœur, comme dans Projecteur : une capsule de verre, en grand, sous le nom.
+    private var followButton: some View {
+        Button { withAnimation(.snappy(duration: 0.2)) { toggleFollow() } } label: {
+            Label(followed ? "Suivi" : "Suivre", systemImage: followed ? "heart.fill" : "heart").lineLimit(1)
+                .padding(.horizontal, 14).frame(minWidth: 130, minHeight: 34)
+        }
+        .font(.headline)
+        .buttonStyle(.glass).pointer()
+        .controlSize(.large)
+        .accessibilityLabel(followed ? "Ne plus suivre \(artist.name)" : "Suivre \(artist.name)")
     }
 
     // MARK: Concerts
@@ -207,11 +246,11 @@ struct ArtistView: View {
                     NavigationLink(value: Route("cities") { CitiesView() }) {
                         Label("Mes villes", systemImage: "mappin.and.ellipse")
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.glass).pointer()
                 } else {
                     Text("Suis \(artist.name) pour voir ses dates autour de tes villes.").foregroundStyle(.secondary)
-                    Button("Suivre", systemImage: "plus") { toggleFollow() }
-                        .buttonStyle(.glass)
+                    Button("Suivre", systemImage: "heart") { toggleFollow() }
+                        .buttonStyle(.glass).pointer()
                 }
             }
             .padding(.horizontal)
@@ -236,7 +275,7 @@ struct ArtistView: View {
                 } else if let text = bio ?? nil, !text.isEmpty {
                     Text(text).font(.subheadline).foregroundStyle(.secondary)
                         .lineLimit(expandsBio ? nil : 4)
-                    Button(expandsBio ? "Moins" : "Plus") { expandsBio.toggle() }.font(.subheadline)
+                    Button(expandsBio ? "Moins" : "Plus") { expandsBio.toggle() }.font(.subheadline).pointer()
                 }
                 if !facts.isEmpty { FactsTable(facts: facts) }
             }
@@ -315,13 +354,13 @@ struct ArtistView: View {
                                       systemImage: link.label == "Official Website" ? "globe" : "arrow.up.right")
                                     .font(.subheadline)
                             }
-                            .buttonStyle(.glass)
+                            .linkStyle()
                         }
                     }
                     .padding(.horizontal)
                     .padding(.vertical, 2)
                 }
-                .scrollIndicators(.hidden)
+                .railScroll()
             }
         }
     }
@@ -373,118 +412,32 @@ struct ArtistView: View {
         }
     }
 
-    /// Chaque partie s'affiche dès qu'elle arrive : une réponse lente ne retient pas les autres.
-    private func load() async {
-        #if DEBUG
-        if DebugScreen.slow { try? await Task.sleep(for: .seconds(30)) }
-        #endif
-        async let info: Void = loadInfo()
-        async let similar: Void = loadSimilar()
-        async let concerts: Void = loadConcerts()
-        async let bio: Void = loadBio()
-        async let topAlbum: Void = loadTopAlbum()
-        async let songs: Void = loadSongs()
-        async let releases: Void = loadReleases()
-        _ = await (info, similar, concerts, bio, topAlbum, songs, releases)
-        thisIs = await incontournables()
-    }
-
-    // Au passage depuis le disque, une réponse jamais reçue ne change rien : le serveur viendra ensuite.
-    private func loadInfo() async {
-        let found = try? await client.artist(artist.id)
-        if found == nil, DroppedNeedle.fromDisk { return }
-        info = found
-        followed = info?.followed ?? false
-        infoLoaded = true
-    }
-
-    private func loadSimilar() async {
-        let found = (try? await client.similarArtists(to: artist.id))?.similarArtists
-        if found == nil, DroppedNeedle.fromDisk { return }
-        similar = found ?? []
-    }
-
-    private func loadConcerts() async {
-        let found = try? await client.concerts()
-        if found == nil, DroppedNeedle.fromDisk { return }
-        concerts = found
-    }
-
-    private func loadBio() async {
-        let found = try? await client.extended(artist.id)
-        if found == nil, DroppedNeedle.fromDisk { return }
-        bio = .some(found?.description)
-    }
-
-    private func loadTopAlbum() async {
-        let found = try? await client.topAlbums(of: artist.id)
-        if found == nil, DroppedNeedle.fromDisk { return }
-        topAlbum = found?.albums.first
-    }
-
-    private func loadSongs() async {
-        let found = try? await client.topSongs(of: artist.id)
-        if found == nil, DroppedNeedle.fromDisk { return }
-        topSongs = found?.songs ?? []
-    }
-
-    private func loadReleases() async {
-        let found = try? await client.releases(of: artist.id)
-        if found == nil, DroppedNeedle.fromDisk { return }
-        discography = found.map(Discography.init) ?? Discography()
-    }
-
-    /// Les disques de l'artiste qu'on a en local.
-    private var owned: [Release] {
-        guard let discography else { return [] }
-        return (discography.albums + discography.eps + discography.singles).filter { $0.inLibrary == true }
-    }
-
-    /// « This Is » : ses morceaux les plus écoutés qu'on a, dans l'ordre de popularité, une seule
-    /// fois chacun même s'ils sont sur plusieurs disques.
-    private func incontournables() async -> [Track] {
-        guard let topSongs, !topSongs.isEmpty, !owned.isEmpty else { return [] }
-        var local: [Track] = []
-        for release in owned.prefix(12) {
-            let album = release.album(by: artist)
-            if let tracks = try? await client.tracks(of: album.musicbrainzId) {
-                local += tracks.map { $0.track(in: album) }
-            }
-        }
-        var seen = Set<String>()
-        return topSongs.compactMap { song in
-            let key = Discography.titleKey(song.title)
-            guard !seen.contains(key), let track = local.first(where: { Discography.titleKey($0.title) == key })
-            else { return nil }
-            seen.insert(key)
-            return track
-        }
-    }
-
     private func toggleFollow() {
-        let wanted = !followed
-        followed = wanted
-        Task {
-            if let status = try? await client.follow(artist.id, wanted) { followed = status.followed } else { followed = !wanted }
-            await loadConcerts()
-        }
+        details.toggleFollow(artist, using: client, includeConcerts: true)
     }
 
     /// Ce qu'on a de l'artiste en local, mélangé : quelques albums suffisent.
     private func shuffleLibrary() {
-        let owned = owned.prefix(6)
+        let albums = owned.prefix(6).map { $0.album(by: artist) }
         shuffling = true
         Task {
-            var tracks: [Track] = []
-            for release in owned {
-                let album = release.album(by: artist)
-                if let local = try? await client.tracks(of: album.musicbrainzId) {
-                    tracks += local.map { $0.track(in: album) }
-                }
-            }
+            await player.shuffle(albums: albums, using: client)
             shuffling = false
-            if !tracks.isEmpty { player.play(tracks.shuffled(), using: client) }
         }
+    }
+}
+
+private extension View {
+    /// Un lien du rayon « Liens » : du verre, sauf sur Mac, où le verre interactif dans un défilement
+    /// de côté plantait à la molette ; un fond simple à la place, comme les filtres.
+    @ViewBuilder func linkStyle() -> some View {
+        #if targetEnvironment(macCatalyst)
+        padding(.horizontal, 14).frame(height: 34)
+            .background(Color.white.opacity(0.12), in: .capsule)
+            .buttonStyle(.plain).pointer()
+        #else
+        buttonStyle(.glass)
+        #endif
     }
 }
 
@@ -537,7 +490,7 @@ struct ThisIsView: View {
                     Button { player.play(tracks.shuffled(), using: client) } label: {
                         Image(systemName: "shuffle").frame(width: 30 * TV.scale, height: 30 * TV.scale)
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.glass).pointer()
                     .buttonBorderShape(.circle)
                     .accessibilityLabel("Aléatoire")
 
@@ -546,7 +499,7 @@ struct ThisIsView: View {
                             .font(.headline)
                             .frame(width: 140 * TV.scale, height: 30 * TV.scale)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.glassProminent).pointer()
                     .tint(.sage)
                     .foregroundStyle(Color.base100)
                 }

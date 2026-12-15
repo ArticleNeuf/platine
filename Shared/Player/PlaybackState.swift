@@ -1,0 +1,77 @@
+import Foundation
+
+nonisolated struct LyricsRequest: Hashable {
+    let profile: UUID
+    let trackID: String
+
+    func isCurrent(profile: UUID, valid: Bool, trackID: String?) -> Bool {
+        !Task.isCancelled && valid && self.profile == profile && self.trackID == trackID
+    }
+}
+
+nonisolated enum PlaybackPresence {
+    static func endRequest(server: URL, headers: [String: String]) throws -> URLRequest {
+        let url = try LibraryPath.url(server: server, path: "/now-playing")
+        var request = URLRequest(url: url, timeoutInterval: 4)
+        request.httpMethod = "DELETE"
+        request.httpShouldHandleCookies = false
+        request.allHTTPHeaderFields = headers
+        return request
+    }
+}
+
+/// Deux commandes vers la même position restent deux déplacements distincts.
+/// Une fin de seek tardive ne peut acquitter que la commande qui l'a déclenchée.
+nonisolated struct PlaybackSeek {
+    struct Target: Equatable, Sendable {
+        let id = UUID()
+        let seconds: Double
+    }
+
+    private var target: Target?
+    private var sent = false
+
+    var position: Double? { target?.seconds }
+
+    mutating func request(_ seconds: Double) {
+        target = Target(seconds: seconds)
+        sent = false
+    }
+
+    mutating func begin() -> Target? {
+        guard let target, !sent else { return nil }
+        sent = true
+        return target
+    }
+
+    mutating func finish(_ completed: Target) {
+        if completed == target { target = nil }
+    }
+}
+
+/// Une tentative vide, en erreur ou ne contenant que des doublons vaut pour
+/// une position de la pile. « Vider la pile » désactive aussi le réessai.
+nonisolated enum RefillPolicy: Equatable {
+    case automatic
+    case waiting(after: Int)
+    case disabled
+
+    func allows(at index: Int, manual: Bool) -> Bool {
+        switch self {
+        case .automatic: true
+        case let .waiting(previous): manual || index != previous
+        case .disabled: false
+        }
+    }
+
+    mutating func additions<Item: Identifiable>(_ candidates: [Item]?, to queue: [Item], at index: Int) -> [Item] {
+        guard let candidates, !candidates.isEmpty else {
+            self = .waiting(after: index)
+            return []
+        }
+        var known = Set(queue.lazy.map(\.id))
+        let new = candidates.filter { known.insert($0.id).inserted }
+        self = new.isEmpty ? .waiting(after: index) : .automatic
+        return new
+    }
+}

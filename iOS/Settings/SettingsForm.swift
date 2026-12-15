@@ -1,123 +1,5 @@
 import SwiftUI
 
-/// Une pastille d'icône, comme dans l'app Réglages : un symbole blanc sur une
-/// couleur, ou le vrai logo d'un service.
-struct IconTile: View {
-    enum Glyph {
-        case symbol(String)
-        /// Un logo en couleurs, posé sur une pastille sombre.
-        case logo(String)
-        /// Un logo monochrome, en blanc sur la couleur de la marque.
-        case mark(String)
-    }
-
-    let glyph: Glyph
-    var color: Color = .sage
-
-    init(symbol: String, color: Color = .sage) {
-        glyph = .symbol(symbol)
-        self.color = color
-    }
-
-    init(_ glyph: Glyph, color: Color = .sage) {
-        self.glyph = glyph
-        self.color = color
-    }
-
-    var body: some View {
-        Group {
-            switch glyph {
-            case let .symbol(name):
-                Image(systemName: name)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(color.gradient, in: .rect(cornerRadius: 8))
-            case let .logo(name):
-                Image(name).resizable().scaledToFit()
-                    .padding(4)
-                    .frame(width: 30, height: 30)
-                    .background(Color.base300, in: .rect(cornerRadius: 8))
-            case let .mark(name):
-                Image(name).resizable().scaledToFit()
-                    .foregroundStyle(.white)
-                    .padding(6)
-                    .frame(width: 30, height: 30)
-                    .background(color.gradient, in: .rect(cornerRadius: 8))
-            }
-        }
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.08)))
-    }
-}
-
-extension View {
-    /// Les listes de réglages aux couleurs de DroppedNeedle : cartes vert sombre sur fond vert-noir.
-    func settingsStyle() -> some View {
-        clearScrollBackground()
-            #if targetEnvironment(macCatalyst)
-            // Le Mac ouvre un grand vide au-dessus d'une première section sans titre.
-            .listSectionSpacing(.compact)
-            .disclosureGroupStyle(TrailingDisclosureStyle())
-            #endif
-            .background {
-                ZStack {
-                    Color.base100
-                    RadialGradient(colors: [Color.sage.opacity(0.14), .clear], center: .top, startRadius: 0, endRadius: 420)
-                }
-                .ignoresSafeArea()
-            }
-            .brandTint()
-    }
-
-    func settingsRow() -> some View {
-        listRowBackground(Color.base200)
-            .buttonStyle(SettingsActionStyle())
-            .macRowSpacing()
-    }
-
-    /// Le Mac colle les lignes de liste les unes aux autres : on leur rend l'air de l'iPhone.
-    func macRowSpacing() -> some View {
-        #if targetEnvironment(macCatalyst)
-        listRowInsets(.vertical, 8)
-        #else
-        self
-        #endif
-    }
-}
-
-/// Les actions des réglages, comme dans l'app Réglages : texte blanc et icône
-/// vert sauge ; une action destructive est rouge, icône comprise.
-struct SettingsActionStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        ActionBody(configuration: configuration)
-    }
-
-    private struct ActionBody: View {
-        let configuration: Configuration
-        @Environment(\.isEnabled) private var enabled
-
-        var body: some View {
-            let destructive = configuration.role == .destructive
-            configuration.label
-                .labelStyle(ActionLabel(color: destructive ? .red : .sage))
-                .foregroundStyle(destructive ? Color.red : Color.primary)
-                .contentShape(.rect)
-                .opacity(enabled ? (configuration.isPressed ? 0.5 : 1) : 0.4)
-        }
-    }
-
-    private struct ActionLabel: LabelStyle {
-        let color: Color
-
-        func makeBody(configuration: Configuration) -> some View {
-            HStack(spacing: 14) {
-                configuration.icon.foregroundStyle(color).frame(width: 26)
-                configuration.title
-            }
-        }
-    }
-}
-
 // MARK: Description d'un formulaire
 
 /// Un champ d'un réglage du serveur, repéré par son chemin JSON (« a.b »).
@@ -187,10 +69,7 @@ struct FormPanel: View {
 
     var body: some View {
         Form {
-            if let error {
-                Section { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.yellow) }
-                    .settingsRow()
-            }
+            if error != nil || value == nil { LoadStatusRow(error, retry: load).settingsRow() }
             if value != nil {
                 ForEach(Array(spec.sections.enumerated()), id: \.offset) { _, section in
                     Section {
@@ -213,15 +92,14 @@ struct FormPanel: View {
                                     if running == action.path { ProgressView() }
                                 }
                             }
-                            .disabled(running != nil)
+                            .clickDisabled(running != nil)
                             .settingsRow()
                         }
                     }
                 }
-            } else if error == nil {
-                ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
             }
         }
+        .disabled(saving)
         .settingsStyle()
         .navigationTitle(title)
         .inlineTitle()
@@ -231,7 +109,7 @@ struct FormPanel: View {
                     if saving {
                         ProgressView()
                     } else {
-                        Button("Enregistrer") { save() }.disabled(value == original)
+                        Button("Enregistrer") { save() }.clickDisabled(value == original)
                     }
                 }
             }
@@ -319,12 +197,15 @@ struct FormPanel: View {
 
     private func load() async {
         do {
+            guard value == original, !saving else { return }
+            let previous = original
             let loaded = try await client.json("GET", spec.load)
+            guard !Task.isCancelled, value == previous, original == previous, !saving else { return }
             value = loaded
             original = loaded
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            if !Task.isCancelled { self.error = error.localizedDescription }
         }
     }
 
@@ -336,6 +217,7 @@ struct FormPanel: View {
                 let saved = try await client.json(spec.saveMethod, path, body: value)
                 // Certaines routes renvoient l'objet enregistré, d'autres rien.
                 if case .object = saved { self.value = saved; original = saved } else { original = value }
+                error = nil
                 result = ("Enregistré", "Le serveur a pris en compte les changements.")
             } catch {
                 result = ("Échec de l'enregistrement", error.localizedDescription)
@@ -392,86 +274,3 @@ struct StatGrid: View {
         .padding(.vertical, 4)
     }
 }
-
-/// Des filtres en pilules, posés sur le dégradé : la pilule choisie est pleine.
-struct FilterChips: View {
-    let options: [(value: String, label: String)]
-    @Binding var selection: String
-
-    var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(options, id: \.value) { option in
-                    let selected = option.value == selection
-                    Button { selection = option.value } label: {
-                        Text(option.label)
-                            .font(.subheadline.weight(.medium))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .foregroundStyle(selected ? Color.base100 : .primary)
-                            .background { if selected { Capsule().fill(Color.sage) } }
-                            .glassEffect(selected ? .identity : .regular, in: .capsule)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 2)
-        }
-        .scrollIndicators(.hidden)
-    }
-}
-
-/// Un champ de recherche en pilule de verre.
-struct SearchField: View {
-    let prompt: String
-    @Binding var text: String
-    var submit: () -> Void = {}
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(prompt, text: $text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .onSubmit(submit)
-            if !text.isEmpty {
-                Button { text = ""; submit() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                    .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .glassEffect(.regular, in: .capsule)
-    }
-}
-
-extension View {
-    /// Une ligne de liste posée directement sur le dégradé, sans carte.
-    func bareRow() -> some View {
-        listRowBackground(Color.clear)
-            .noRowSeparator()
-            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-    }
-}
-
-#if targetEnvironment(macCatalyst)
-/// Le chevron à droite, comme sur l'iPhone : celui du Mac, à gauche, mord sur les icônes.
-struct TrailingDisclosureStyle: DisclosureGroupStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Button { withAnimation(.snappy) { configuration.isExpanded.toggle() } } label: {
-            HStack {
-                configuration.label
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        if configuration.isExpanded { configuration.content }
-    }
-}
-#endif

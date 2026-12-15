@@ -7,6 +7,7 @@ import SwiftUI
 struct QualityRecipeView: View {
     @Environment(\.client) private var client
     @State private var policy: JSON?
+    @State private var read = SettingsRead()
     @State private var recipe: [JSON] = []
     @State private var original: [JSON] = []
     @State private var adding = false
@@ -16,6 +17,7 @@ struct QualityRecipeView: View {
 
     var body: some View {
         List {
+            read.status(retry: load)
             Section {
                 ForEach(recipe.indices, id: \.self) { index in
                     HStack(spacing: 12) {
@@ -41,6 +43,7 @@ struct QualityRecipeView: View {
                 }
             }
             .settingsRow()
+            .disabled(!read.loaded || saving)
 
             Section("Partir d'un préréglage") {
                 ForEach(Preset.allCases, id: \.self) { item in
@@ -48,6 +51,7 @@ struct QualityRecipeView: View {
                 }
             }
             .settingsRow()
+            .disabled(!read.loaded || saving)
         }
         .environment(\.editMode, .constant(.active))
         .settingsStyle()
@@ -55,7 +59,7 @@ struct QualityRecipeView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 if saving { ProgressView() } else {
-                    Button("Enregistrer") { save() }.disabled(recipe == original || recipe.isEmpty)
+                    Button("Enregistrer") { save() }.clickDisabled(recipe == original || recipe.isEmpty)
                 }
             }
         }
@@ -66,9 +70,15 @@ struct QualityRecipeView: View {
         }
         .sheet(isPresented: $adding) { RecipeEntryEditor { recipe.append($0) } }
         .serverAlert($alert)
-        .task {
-            policy = try? await client.json("GET", "/settings/download-clients/policy")
-            original = policy?["quality_recipe"]?.array ?? []
+        .task { if !read.loaded { await load() } }
+    }
+
+    private func load() async {
+        await read.run {
+            try await client.settingsObject("/settings/download-clients/policy")
+        } apply: { value in
+            policy = value
+            original = value["quality_recipe"]?.array ?? []
             recipe = original
         }
     }

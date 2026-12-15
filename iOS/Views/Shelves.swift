@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 
 extension View {
     /// Les pages qu'on peut ouvrir de partout : un album, un artiste, un mix.
@@ -9,51 +10,22 @@ extension View {
             .navigationDestination(for: ArtistRef.self) { artistPage($0) }
             .navigationDestination(for: Route.self) { $0.page.compactTitle(pushed: true) }
     }
-
-    /// Le grand titre à gauche, sur la même ligne que les boutons de la barre : pas une ligne de
-    /// boutons puis une ligne de titre. Une page qui choisit son propre mode (un en-tête) le garde.
-    /// `pushed` : une page ouverte depuis une autre. iOS ne pose pas de grand titre à côté du bouton
-    /// retour : son titre va au centre de la ligne des boutons.
-    @ViewBuilder func compactTitle(pushed: Bool = false) -> some View {
-        #if os(iOS) && !targetEnvironment(macCatalyst)
-        toolbarTitleDisplayMode(pushed ? .inline : .inlineLarge)
-        #else
-        self
-        #endif
-    }
 }
 
 extension View {
-    /// Une pulsation douce pour dire « ça arrive ». Sans effet quand `active` est faux.
-    func pulsing(_ active: Bool = true) -> some View { modifier(Pulsing(active: active)) }
+    /// Une page dont l'image passe sous la barre : sur Mac, une barre vide et transparente, et le retour
+    /// qui flotte sur l'image en rond de verre (⌘[). Ailleurs, rien ne change.
+    /// `title` : gardé pour les appels ; sur Mac la fenêtre n'affiche plus de titre.
+    func heroBar(title: String) -> some View { modifier(HeroBar()) }
 }
 
-extension View {
-    /// Une page dont l'image passe sous la barre : sur Mac, ni bandeau ni nom de l'app dans le titre.
-    func heroBar(title: String) -> some View {
-        #if targetEnvironment(macCatalyst)
-        navigationTitle(title)
-            .toolbar(removing: .title)
-            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
-            .scrollEdgeEffectHidden(true, for: .top)
-        #else
-        self
-        #endif
-    }
-}
-
-private struct Pulsing: ViewModifier {
-    let active: Bool
-    @State private var dim = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+private struct HeroBar: ViewModifier {
+    /// Poussée dans une pile : un retour. Racine d'une pile (une playlist de la barre latérale du Mac) :
+    /// aucun, il n'y a rien derrière.
+    @Environment(\.isPresented) private var pushed
 
     func body(content: Content) -> some View {
-        content
-            .opacity(active && dim ? 0.45 : 1)
-            .onChange(of: active, initial: true) { _, active in
-                guard active, !reduceMotion else { return dim = false }
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
-            }
+        content.floatingBack(pushed)
     }
 }
 
@@ -65,7 +37,7 @@ struct SkeletonLine: View {
     var color = Color.base300
 
     var body: some View {
-        Capsule().fill(color).frame(width: width, height: height).pulsing()
+        Capsule().fill(color).frame(width: width, height: height).skeletonPulse()
     }
 }
 
@@ -127,12 +99,24 @@ enum Credits {
 }
 
 enum Dates {
+    private static let dayCache = Mutex<[String: String?]>([:])
+
     /// « 2001-06-13 » ou « 2026-11-03T12:38:46+00:00 » : la date seule, à la française.
     static func day(_ text: String?) -> String? {
-        guard let text, let date = try? Date(String(text.prefix(10)), strategy: .iso8601.year().month().day()) else {
-            return text.map { String($0.prefix(4)) }
+        guard let text else { return nil }
+        let prefix10 = String(text.prefix(10))
+        if let hit = dayCache.withLock({ $0[prefix10] }) { return hit }
+        let result: String?
+        if let date = try? Date(prefix10, strategy: .iso8601.year().month().day()) {
+            result = date.formatted(.dateTime.day().month(.wide).year())
+        } else {
+            result = String(text.prefix(4))
         }
-        return date.formatted(.dateTime.day().month(.wide).year())
+        dayCache.withLock { cache in
+            if cache.count > 512 { cache.removeAll(keepingCapacity: true) }
+            cache[prefix10] = result
+        }
+        return result
     }
 
     /// Une date en secondes depuis 1970, comme la v3 les donne.
@@ -168,7 +152,7 @@ struct SkeletonRows: View {
             HStack(spacing: 12) {
                 if let side {
                     RoundedRectangle(cornerRadius: round ? side / 2 : 6).fill(color)
-                        .frame(width: side, height: side).pulsing()
+                        .frame(width: side, height: side).skeletonPulse()
                 } else {
                     Text(String(index + 1)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                         .frame(minWidth: 24)
@@ -203,14 +187,7 @@ struct SkeletonGrid: View {
     var count = 12
 
     var body: some View {
-        ForEach(0 ..< count, id: \.self) { _ in
-            VStack(alignment: .leading, spacing: 8) {
-                RoundedRectangle(cornerRadius: 8).fill(Color.base300).aspectRatio(1, contentMode: .fit).pulsing()
-                SkeletonLine(width: 110)
-                SkeletonLine(width: 70, height: 10)
-            }
-        }
-        .accessibilityHidden(true)
+        ForEach(0 ..< count, id: \.self) { _ in MediaSkeleton(format: .square) }
     }
 }
 
@@ -228,7 +205,7 @@ struct SkeletonShelf: View {
                     RoundedRectangle(cornerRadius: round ? side / 2 : 6)
                         .fill(Color.base300)
                         .frame(width: side, height: side)
-                        .pulsing()
+                        .skeletonPulse()
                     // Les lignes se mettent elles-mêmes à l'échelle de la télé.
                     SkeletonLine(width: side / TV.scale * 0.75)
                     if !round { SkeletonLine(width: side / TV.scale * 0.45, height: 10) }

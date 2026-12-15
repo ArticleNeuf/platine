@@ -1,4 +1,5 @@
 import AVFoundation
+import Coulisse
 import MediaPlayer
 import Observation
 import UIKit
@@ -24,9 +25,7 @@ final class Player {
 
     /// L'album, la playlist ou la radio de la plage en cours.
     var currentSource: PlaySource? { current.flatMap { sourceTracks.contains($0.id) ? source : nil } }
-    private(set) var history: [RecentListen] = Player.savedHistory() {
-        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(history), forKey: "listens") }
-    }
+    private(set) var history: [RecentListen] = []
 
     enum Repeat: String { case off, all, one }
 
@@ -50,6 +49,7 @@ final class Player {
     /// La position exacte, à lire à chaque image (la barre de l'Apple TV) : `elapsed` ne bouge que
     /// toutes les 0,5 s.
     var livePosition: Double {
+        if let position = pendingSeek.position { return position }
         let time = player.currentTime().seconds
         return time.isFinite ? time : elapsed
     }
@@ -61,7 +61,18 @@ final class Player {
     @ObservationIgnored private var status: NSKeyValueObservation?
     /// Vrai pendant qu'on tire de nouveaux disques du bac pour la pile.
     private(set) var refilling = false
+    @ObservationIgnored private var refill: Task<Void, Never>?
+    private var refillPolicy = RefillPolicy.automatic
+    var canRetryRefill: Bool { !refilling && refillPolicy == .waiting(after: index) }
+    /// Même une reprise du même album ouvre une nouvelle file.
+    private var lifetime = PlaybackLifetime()
+    var queueGeneration: UUID { lifetime.revision }
+
+    func acceptsArrival(_ generation: UUID, anchor: Track) -> Bool {
+        lifetime.accepts(generation) && queue.contains(anchor)
+    }
     @ObservationIgnored private var presence: Task<Void, Never>?
+    @ObservationIgnored private var endingPresence: Task<Void, Never>?
     @ObservationIgnored private var reported = false
     /// Le début de l'écoute en cours et si elle est déjà envoyée au scrobbling.
     @ObservationIgnored private var listenStart = Date.now
@@ -72,8 +83,8 @@ final class Player {
     @ObservationIgnored private var retries = 0
     @ObservationIgnored private var retryPosition: Double = 0
     @ObservationIgnored private var retryTask: Task<Void, Never>?
-    /// Où reprendre dès que le nouveau flux est prêt : un déplacement demandé avant serait ignoré.
-    @ObservationIgnored private var pendingPosition: Double?
+    /// La dernière commande reste prioritaire tant que le flux n'est pas prêt.
+    @ObservationIgnored private var pendingSeek = PlaybackSeek()
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback)
@@ -84,8 +95,13 @@ final class Player {
         }
         NotificationCenter.default.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.finished() }
+        ) { [weak self] notification in
+            guard let item = notification.object as? AVPlayerItem else { return }
+            let id = ObjectIdentifier(item)
+            MainActor.assumeIsolated {
+                guard let self, self.streaming == id else { return }
+                self.finished()
+            }
         }
         NotificationCenter.default.addObserver(
             forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: nil, queue: .main
@@ -129,9 +145,17 @@ final class Player {
     /// À la connexion : le client sert au bac, et la présence part vers le web
     /// toutes les 5 s, comme le lecteur web.
     func connect(_ client: DroppedNeedle) {
+        guard client.cache.isValid else { return }
+        if self.client?.cache.revision != client.cache.revision {
+            if self.client != nil { stop() }
+            history = Self.savedHistory(using: client)
+        }
         self.client = client
-        presence?.cancel()
-        presence = Task { [weak self] in
+        guard presence == nil else { return }
+        presence = Task { [weak self, endingPresence] in
+            // Une reconnexion rapide au même compte doit annoncer la nouvelle
+            // lecture après la fin de l'ancienne. La lecture audio n'attend pas.
+            await endingPresence?.value
             while !Task.isCancelled {
                 await self?.reportPresence()
                 try? await Task.sleep(for: .seconds(5))
@@ -145,6 +169,7 @@ final class Player {
 
     func debugSeed(_ tracks: [Track]) {
         debugSeeded = true
+        replaceQueue()
         queue = tracks
     }
 
@@ -158,6 +183,7 @@ final class Player {
         debugBadStreams = 2
         volume = 0
         self.client = client
+        replaceQueue()
         queue = tracks
         index = 0
         load()
@@ -165,8 +191,9 @@ final class Player {
     #endif
 
     func play(_ tracks: [Track], from index: Int = 0, source: PlaySource? = nil, using client: DroppedNeedle) {
-        guard tracks.indices.contains(index) else { return }
-        self.client = client
+        guard tracks.indices.contains(index), client.cache.isValid else { return }
+        if self.client?.cache.revision != client.cache.revision { connect(client) }
+        replaceQueue()
         self.source = source
         sourceTracks = Set(tracks.map(\.id))
         queue = tracks
@@ -210,9 +237,24 @@ final class Player {
     }
 
     func seek(to seconds: Double) {
-        elapsed = seconds
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        guard seconds.isFinite, current != nil else { return }
+        elapsed = max(0, duration > 0 ? min(seconds, duration) : seconds)
+        if retries > 0 { retryPosition = elapsed }
+        pendingSeek.request(elapsed)
+        applySeekIfReady()
         updateNowPlaying()
+    }
+
+    private func applySeekIfReady() {
+        guard retryTask == nil, let item = player.currentItem, item.status == .readyToPlay,
+              ObjectIdentifier(item) == streaming, let target = pendingSeek.begin() else { return }
+        let id = ObjectIdentifier(item)
+        player.seek(to: CMTime(seconds: target.seconds, preferredTimescale: 600)) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.streaming == id else { return }
+                self.pendingSeek.finish(target)
+            }
+        }
     }
 
     // MARK: File d'attente
@@ -225,40 +267,77 @@ final class Player {
 
     /// Les positions sont celles de `upcoming`, comme dans la liste « À suivre ».
     func removeUpcoming(at offsets: IndexSet) {
+        guard offsets.allSatisfy({ $0 < upcoming.count }) else { return }
         queue.remove(atOffsets: IndexSet(offsets.map { $0 + index + 1 }))
         preloadNext()
     }
 
     func moveUpcoming(from offsets: IndexSet, to destination: Int) {
+        guard (0...upcoming.count).contains(destination), offsets.allSatisfy({ $0 < upcoming.count }) else { return }
         queue.move(fromOffsets: IndexSet(offsets.map { $0 + index + 1 }), toOffset: destination + index + 1)
         preloadNext()
     }
 
     /// « À la fin de la pile ».
     func enqueue(_ tracks: [Track], using client: DroppedNeedle) {
-        guard current != nil else { return play(tracks, using: client) }
+        guard client.cache.isValid else { return }
+        guard current != nil, self.client?.cache.revision == client.cache.revision else { return play(tracks, using: client) }
+        refillPolicy = .automatic
         queue += tracks
         preloadNext()
     }
 
     /// « Lire ensuite » : juste après le morceau en cours.
     func playNext(_ tracks: [Track], using client: DroppedNeedle) {
-        guard current != nil else { return play(tracks, using: client) }
+        guard client.cache.isValid else { return }
+        guard current != nil, self.client?.cache.revision == client.cache.revision else { return play(tracks, using: client) }
+        refillPolicy = .automatic
         queue.insert(contentsOf: tracks, at: index + 1)
         preloadNext()
     }
 
-    /// La file ne se vide jamais : quand elle s'épuise, on puise dans le bac.
-    func refillIfNeeded() {
-        guard upcoming.count < 5, !refilling, let client else { return }
+    /// En fin de pile, on puise dans le bac sauf si l'utilisateur vient de la vider.
+    func refillIfNeeded(manual: Bool = false) {
+        guard current != nil, upcoming.count < 5, !refilling, let client,
+              refillPolicy.allows(at: index, manual: manual) else { return }
+        let generation = queueGeneration
         refilling = true
-        Task {
-            defer { refilling = false }
-            guard let crate = try? await client.crate() else { return }
-            let known = Set(queue.map(\.id))
-            queue += crate.items.map(\.track).filter { !known.contains($0.id) }
-            preloadNext()
+        refill = Task {
+            defer {
+                if queueGeneration == generation {
+                    refilling = false
+                    refill = nil
+                }
+            }
+            let crate = try? await client.crate()
+            guard !Task.isCancelled, client.cache.isValid, lifetime.accepts(generation), upcoming.count < 5 else { return }
+            let additions = refillPolicy.additions(crate?.items.map(\.track), to: queue, at: index)
+            guard !additions.isEmpty else { return }
+            let needsPreload = upcoming.isEmpty && repeatMode != .one
+            queue += additions
+            if needsPreload { preloadNext() }
         }
+    }
+
+    private func replaceQueue(stopping: Bool = false) {
+        if stopping { lifetime.stop() } else { lifetime.begin() }
+        refill?.cancel()
+        refill = nil
+        refilling = false
+        refillPolicy = .automatic
+        RadioArrivals.shared.cancel()
+    }
+
+    func clearUpcoming() {
+        guard current != nil else { return }
+        replaceQueue()
+        refillPolicy = .disabled
+        queue.removeSubrange((index + 1)...)
+        preloadNext()
+    }
+
+    func cycleRepeat() {
+        repeatMode = switch repeatMode { case .off: .all; case .all: .one; case .one: .off }
     }
 
     func shuffleUpcoming() {
@@ -268,14 +347,35 @@ final class Player {
     }
 
     func stop() {
+        replaceQueue(stopping: true)
+        streaming = nil
+        status = nil
+        interrupted = false
+        pendingSeek = PlaybackSeek()
         retryTask?.cancel()
         retryTask = nil
-        presence?.cancel()
-        if reported, let client { Task { try? await client.clearNowPlaying() } }
+        let reporting = presence
+        reporting?.cancel()
+        presence = nil
+        if reported, let client {
+            endingPresence = Task {
+                await reporting?.value
+                await client.endPlaybackSession()
+            }
+        }
         reported = false
         player.removeAllItems()
         preloaded = nil
         queue = []
+        index = 0
+        source = nil
+        sourceTracks = []
+        artwork = nil
+        client = nil
+        history = []
+        elapsed = 0
+        duration = 0
+        error = nil
         isPlaying = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
@@ -287,7 +387,7 @@ final class Player {
         retryTask?.cancel()
         retryTask = nil
         retries = 0
-        pendingPosition = nil
+        pendingSeek = PlaybackSeek()
         startStream(of: track, using: client)
         error = nil
         elapsed = 0
@@ -300,15 +400,21 @@ final class Player {
         let listen = RecentListen(track: track, source: sourceTracks.contains(track.id) ? source : nil)
         history = Array(([listen] + history.filter { $0.id != listen.id }).prefix(20))
         refillIfNeeded()
-        if !scrobbled { Task { try? await client.scrobbleNowPlaying(listenFor(track)) } }
+        saveHistory(using: client)
+        if !scrobbled {
+            let listening = listenFor(track)
+            Task { try? await client.scrobbleNowPlaying(listening) }
+        }
         duration = track.duration ?? 0
         artwork = nil
         try? AVAudioSession.sharedInstance().setActive(true)
         resume()
 
         guard let path = track.cover else { return }
+        let revision = client.cache.revision
         Task {
-            guard let image = await Cover.load(path, client: client), current == track else { return }
+            guard let image = await Cover.load(path, client: client), client.cache.isValid, !Task.isCancelled,
+                  revision == self.client?.cache.revision, current == track else { return }
             artwork = Self.artwork(image)
             updateNowPlaying()
         }
@@ -366,19 +472,16 @@ final class Player {
     private func observe(_ item: AVPlayerItem) {
         streaming = ObjectIdentifier(item)
         status = item.observe(\.status, options: [.initial]) { [weak self] item, _ in
+            let id = ObjectIdentifier(item)
             if item.status == .readyToPlay {
                 Task { @MainActor in
-                    guard let self, let position = self.pendingPosition else { return }
-                    // Le compteur reste figé jusqu'à l'arrivée, sinon il retombe un instant à zéro.
-                    self.player.seek(to: CMTime(seconds: position, preferredTimescale: 600)) { [weak self] _ in
-                        Task { @MainActor in self?.pendingPosition = nil }
-                    }
+                    guard let self, self.streaming == id else { return }
+                    self.applySeekIfReady()
                 }
             }
             guard item.status == .failed else { return }
             let message = item.error?.localizedDescription
             let transient = Self.isTransient(item.error)
-            let id = ObjectIdentifier(item)
             Task { @MainActor in self?.fail(message, transient: transient, item: id) }
         }
     }
@@ -400,7 +503,11 @@ final class Player {
     private func finished() {
         switch repeatMode {
         case .one:
-            // Le lecteur est déjà passé sur la copie préparée du même morceau.
+            // L'élément préparé devient celui dont on attend les notifications.
+            if let copy = preloaded?.item, player.items().contains(copy) {
+                if player.currentItem !== copy { player.advanceToNextItem() }
+                observe(copy)
+            }
             seek(to: 0)
             resume()
             preloadNext()
@@ -415,16 +522,18 @@ final class Player {
     /// au même endroit avant de parler d'erreur.
     private func fail(_ message: String?, transient: Bool, item: ObjectIdentifier?) {
         // Une panne d'un morceau déjà remplacé ne concerne plus personne.
-        guard item == streaming else { return }
+        guard let item, item == streaming else { return }
         guard retryTask == nil else { return }
         // La file a déjà retiré le flux en panne : le morceau préparé derrière ne doit pas partir à sa place.
+        streaming = nil
+        status = nil
         player.removeAllItems()
         preloaded = nil
         if transient, retries < 3, let track = current, let client {
             retries += 1
-            let position = pendingPosition ?? elapsed
+            let position = pendingSeek.position ?? elapsed
             retryPosition = position
-            pendingPosition = position > 0 ? position : nil
+            pendingSeek.request(position)
             let delay = retries
             #if DEBUG
             print("platine retry \(delay) à \(Int(position)) s")
@@ -438,6 +547,7 @@ final class Player {
             }
             return
         }
+        pendingSeek = PlaybackSeek()
         player.pause()
         isPlaying = false
         error = message ?? "Lecture impossible"
@@ -446,7 +556,8 @@ final class Player {
 
     private func tick(_ time: CMTime) {
         // Pendant une reprise, le lecteur repart de zéro le temps d'arriver à la position.
-        guard retryTask == nil, pendingPosition == nil else { return }
+        guard current != nil, let streaming, retryTask == nil, pendingSeek.position == nil, time.seconds.isFinite,
+              player.currentItem.map(ObjectIdentifier.init) == streaming else { return }
         elapsed = time.seconds
         if retries > 0, elapsed > retryPosition + 15 { retries = 0 }
         #if DEBUG
@@ -479,6 +590,7 @@ final class Player {
                                      subtitle: album.artist, covers: album.cover.map { [$0] } ?? [])
         // L'album posé sur la platine, à l'arrêt et sans son : son bouton doit rester affiché.
         debugSeeded = true
+        replaceQueue()
         queue = [album]
         index = 0
         source = albumSource
@@ -486,21 +598,23 @@ final class Player {
         history = [RecentListen(track: album, source: albumSource),
                    RecentListen(track: album, source: playlist),
                    RecentListen(track: album, source: nil)]
+        if let client { saveHistory(using: client) }
     }
     #endif
 
-    private static func savedHistory() -> [RecentListen] {
-        if let data = UserDefaults.standard.data(forKey: "listens") {
-            return (try? JSONDecoder().decode([RecentListen].self, from: data)) ?? []
-        }
-        // L'ancien historique, plage par plage.
-        guard let data = UserDefaults.standard.data(forKey: "history") else { return [] }
-        return ((try? JSONDecoder().decode([Track].self, from: data)) ?? []).map { RecentListen(track: $0, source: nil) }
+    private static func savedHistory(using client: DroppedNeedle) -> [RecentListen] {
+        ProfilePreferences.shared.value(forKey: client.cache.preferenceKey("listens")) ?? []
+    }
+
+    private func saveHistory(using client: DroppedNeedle) {
+        ProfilePreferences.shared.save(history, forKey: client.cache.preferenceKey("listens")) { client.cache.isValid }
     }
 
     /// Pose les disques du bac sur la platine.
     func playCrate() async {
-        guard let client, let crate = try? await client.crate(), !crate.items.isEmpty else { return }
+        let generation = queueGeneration
+        guard let client, let crate = try? await client.crate(), !crate.items.isEmpty, client.cache.isValid,
+              !Task.isCancelled, generation == queueGeneration else { return }
         play(crate.items.map(\.track), using: client)
     }
 
@@ -516,7 +630,8 @@ final class Player {
         guard !debugSeeded else { return }
         #endif
         guard let track = current, error == nil else {
-            if reported { try? await client.clearNowPlaying() }
+            guard reported, (try? await client.clearNowPlaying()) != nil,
+                  client.cache.isValid, !Task.isCancelled else { return }
             reported = false
             return
         }
@@ -525,7 +640,10 @@ final class Player {
             coverUrl: track.cover ?? "", isPaused: !isPlaying,
             progressMs: Int(elapsed * 1000), durationMs: Int(duration * 1000)
         )
-        reported = (try? await client.reportNowPlaying(report)) != nil
+        // La requête a pu parvenir au serveur même en cas d'annulation
+        // ou de perte de la réponse. L'arrêt doit alors retirer la présence.
+        reported = true
+        try? await client.reportNowPlaying(report)
     }
 
     /// Hors de l'acteur principal : MediaPlayer appelle ce bloc depuis n'importe quel fil.
@@ -565,11 +683,11 @@ final class Player {
 /// 3:07, comme sur tous les lecteurs.
 func clock(_ seconds: Double) -> String {
     guard seconds.isFinite else { return "--:--" }
-    return Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
+    return PlaybackProgress.time(seconds)
 }
 
 /// D'où vient une pile : un album, une playlist ou une station de radio.
-struct PlaySource: Codable, Hashable, Sendable {
+nonisolated struct PlaySource: Codable, Hashable, Sendable {
     enum Kind: String, Codable, Sendable { case album, playlist, radio }
 
     let kind: Kind
@@ -585,7 +703,7 @@ struct PlaySource: Codable, Hashable, Sendable {
 }
 
 /// Une écoute récente : un disque entier ou une plage seule.
-struct RecentListen: Codable, Hashable, Sendable, Identifiable {
+nonisolated struct RecentListen: Codable, Hashable, Sendable, Identifiable {
     let track: Track
     let source: PlaySource?
 

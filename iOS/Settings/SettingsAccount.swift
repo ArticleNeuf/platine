@@ -9,10 +9,11 @@ struct UsersView: View {
     @State private var total = 0
     @State private var creating = false
     @State private var importing: String?
-    @State private var alert: ServerAlert?
+    @State private var read = SettingsRead()
 
     var body: some View {
         List {
+            read.status(retry: load)
             Section {
                 ForEach(users.indices, id: \.self) { index in
                     NavigationLink { UserView(user: users[index]) { await load() } } label: {
@@ -44,18 +45,16 @@ struct UsersView: View {
         .sheet(item: Binding(get: { importing.map { IdentifiedJSON(value: .string($0)) } }, set: { importing = $0?.value.string })) {
             ImportUsersView(provider: $0.value.string ?? "") { await load() }
         }
-        .serverAlert($alert)
         .refreshable { await load() }
         .task { await load() }
     }
 
     private func load() async {
-        do {
-            let page = try await client.json("GET", "/admin/users?limit=500&offset=0")
+        await read.run {
+            try await client.settingsObject("/admin/users?limit=500&offset=0")
+        } apply: { page in
             users = page["users"]?.array ?? []
             total = page["total"]?.int ?? users.count
-        } catch {
-            alert = ServerAlert(title: "Utilisateurs", message: error.localizedDescription)
         }
     }
 }
@@ -224,7 +223,7 @@ private struct NewUserView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Créer") { create() }.disabled(name.isEmpty || username.isEmpty || password.count < 12)
+                    Button("Créer") { create() }.clickDisabled(name.isEmpty || username.isEmpty || password.count < 12)
                 }
             }
             .serverAlert($alert)
@@ -273,7 +272,7 @@ private struct ImportUsersView: View {
                         else if selected.contains(uid) { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.sage) }
                     }
                 }
-                .disabled(done)
+                .clickDisabled(done)
                 .settingsRow()
             }
             .settingsStyle()
@@ -281,7 +280,7 @@ private struct ImportUsersView: View {
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Importer") { run() }.disabled(selected.isEmpty) }
+                ToolbarItem(placement: .confirmationAction) { Button("Importer") { run() }.clickDisabled(selected.isEmpty) }
             }
             .serverAlert($alert)
             .task { candidates = (try? await client.json("GET", "/admin/import/\(provider)"))?["candidates"]?.array ?? [] }
@@ -466,7 +465,7 @@ struct SectionPrefsView: View {
                                 }
                             }
                         }
-                        .disabled(!available)
+                        .clickDisabled(!available)
                     }
                 }
                 .settingsRow()
@@ -559,6 +558,7 @@ struct AccountSecurityView: View {
     @State private var current = ""
     @State private var new = ""
     @State private var sessions: [JSON] = []
+    @State private var loggingOut = false
     @State private var alert: ServerAlert?
 
     var body: some View {
@@ -567,7 +567,7 @@ struct AccountSecurityView: View {
                 if hasPassword { SecureField("Mot de passe actuel", text: $current) }
                 SecureField("Nouveau mot de passe (12 caractères min.)", text: $new)
                 Button(hasPassword ? "Changer le mot de passe" : "Définir un mot de passe") { changePassword() }
-                    .disabled(new.count < 12 || (hasPassword && current.isEmpty))
+                    .clickDisabled(new.count < 12 || (hasPassword && current.isEmpty))
             } header: {
                 Text("Mot de passe")
             }
@@ -593,11 +593,18 @@ struct AccountSecurityView: View {
                     }
                 }
                 Button("Déconnecter tous les appareils", role: .destructive) {
-                    Task {
-                        _ = try? await client.json("POST", "/auth/logout-all")
-                        session.logout()
+                    loggingOut = true
+                    Task { [client] in
+                        defer { loggingOut = false }
+                        do {
+                            try await session.logoutAll(using: client)
+                        } catch {
+                            guard session.revision == client.revision, !Task.isCancelled else { return }
+                            alert = ServerAlert(title: "Déconnexion impossible", message: error.localizedDescription)
+                        }
                     }
                 }
+                .clickDisabled(loggingOut)
             } header: {
                 Text("Appareils connectés")
             } footer: {
@@ -662,12 +669,12 @@ struct ConnectionView: View {
                     TextField("Nom d'utilisateur (facultatif)", text: $username).textInputAutocapitalization(.never)
                     SecureField("Jeton utilisateur", text: $secret)
                     Button("Relier") { put(["user_token": .string(secret), "username": .string(username)]) }
-                        .disabled(secret.isEmpty)
+                        .clickDisabled(secret.isEmpty)
                 case "navidrome", "jellyfin":
                     TextField("Utilisateur", text: $username).textInputAutocapitalization(.never)
                     SecureField("Mot de passe", text: $secret)
                     Button("Relier") { put(["username": .string(username), "password": .string(secret)]) }
-                        .disabled(username.isEmpty || secret.isEmpty)
+                        .clickDisabled(username.isEmpty || secret.isEmpty)
                 case "lastfm":
                     if let lastfmToken {
                         Text("Autorise Platine sur Last.fm, puis reviens ici.")
@@ -676,7 +683,7 @@ struct ConnectionView: View {
                         Button("Autoriser sur Last.fm") { startLastfm() }
                     }
                 case "plex":
-                    Button(waiting ? "En attente de Plex…" : "Se connecter avec Plex") { linkPlex() }.disabled(waiting)
+                    Button(waiting ? "En attente de Plex…" : "Se connecter avec Plex") { linkPlex() }.clickDisabled(waiting)
                 case "spotify":
                     Button("Se connecter avec Spotify") { linkSpotify() }
                     Text("Spotify s'ouvre dans Safari ; reviens ici une fois connecté.").font(.caption).foregroundStyle(.secondary)

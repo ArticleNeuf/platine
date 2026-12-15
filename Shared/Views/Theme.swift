@@ -7,8 +7,7 @@ extension View {
     /// aussitôt, puis avec le serveur. L'action ne doit rien effacer quand une réponse manque.
     func diskFirstTask(_ action: @escaping () async -> Void) -> some View {
         task {
-            await DroppedNeedle.$fromDisk.withValue(true) { await action() }
-            await action()
+            await CachedLoad.run { await action() }
         }
     }
 }

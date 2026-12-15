@@ -11,15 +11,13 @@ struct MacRoot: View {
     @Environment(Session.self) private var session
     @Environment(Player.self) private var player
     @State private var page: Page? = .home
-    @State private var playlists: [PlaylistSummary] = []
-    @State private var profile: Profile?
-    @State private var unseen = 0
+    private var summary: NavigationSummary { NavigationSummary.shared }
     @State private var inspector: Inspector?
     @State private var columns = NavigationSplitViewVisibility.all
 
     enum Page: Hashable {
         case search, home, discover, recent, artists, albums, tracks, playlists, controls
-        case playlist(PlaylistSummary)
+        case playlist(String)
         case following, requests, downloads, account
     }
 
@@ -34,7 +32,6 @@ struct MacRoot: View {
             }
             .onChange(of: showsPlayer, initial: true) { _, shows in
                 withAnimation(.easeInOut(duration: 0.25)) { columns = shows ? .detailOnly : .all }
-                MacTitlebar.setTitleHidden(shows)
             }
     }
 
@@ -51,15 +48,15 @@ struct MacRoot: View {
                     row("Morceaux", "music.note", .tracks)
                     row("Playlists", "music.note.list", .playlists)
                 }
-                if !playlists.isEmpty {
+                if !summary.playlists.isEmpty {
                     Section("Playlists") {
-                        ForEach(playlists) { playlist in
+                        ForEach(summary.playlists) { playlist in
                             Label {
                                 Text(playlist.name).oneLine().foregroundStyle(Color.primary)
                             } icon: {
                                 Cover(path: playlist.covers.first ?? nil, size: 18, radius: 3)
                             }
-                            .tag(Page.playlist(playlist))
+                            .tag(Page.playlist(playlist.id))
                         }
                     }
                 }
@@ -75,13 +72,9 @@ struct MacRoot: View {
             }
         }
         .tint(.sage)
-        .task {
-            async let lists = try? client.playlists().playlists
-            async let me = try? client.profile()
-            async let fresh = try? client.unseenReleases().count
-            playlists = await lists ?? []
-            profile = await me
-            unseen = await fresh ?? 0
+        .loadsSidebar(summary, client: client)
+        .onChange(of: summary.playlists) { _, lists in
+            if case let .playlist(id) = page, !lists.contains(where: { $0.id == id }) { page = .playlists }
         }
     }
 
@@ -114,18 +107,11 @@ struct MacRoot: View {
 
     /// Suivis, demandes, téléchargements et admin, puis le compte, comme le profil de Musique.
     private var footer: some View {
-        SidebarFooter([.init(unseen > 0 ? "Suivis · \(unseen)" : "Suivis", systemImage: "heart", id: Page.following),
-                       .init("Demandes", systemImage: "tray.and.arrow.down", id: .requests),
-                       .init("Téléchargements", systemImage: "arrow.down.circle", id: .downloads)]
-                          // Le bouclier de JellyTV : l'administration de la discothèque, pour un admin.
-                          + (session.isAdmin ? [.init("Admin", systemImage: "shield", id: .controls)] : []),
-                      account: profile?.displayName ?? session.user?.displayName ?? "Compte", accountID: .account,
+        SidebarFooter(following: Page.following, requests: .requests, downloads: .downloads,
+                      admin: session.isAdmin ? .controls : nil, unseen: summary.unseen,
+                      account: summary.profile?.displayName ?? session.user?.displayName ?? "Compte", accountID: .account,
                       selected: page, select: { page = $0 }) {
-            if let avatar = profile?.avatarUrl, !avatar.isEmpty {
-                Cover(path: avatar, size: 26, radius: 13)
-            } else {
-                Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(Color.sage)
-            }
+            SidebarAvatar(summary: summary, size: 26)
         }
     }
 
@@ -141,13 +127,18 @@ struct MacRoot: View {
         case .home: HomeView()
         case .discover: HomeView(page: .discover)
         case .search: SearchView()
-        case .recent: stacked { RecentAlbumsView() }
+        case .recent: stacked { RecentAlbumsView().keepsTitlebar() }
         case .artists: stacked { ArtistsView() }
         case .albums: stacked { AlbumsView() }
         case .tracks: stacked { TracksView() }
-        case .playlists: stacked { PlaylistsView() }
-        case .controls: stacked { LibraryControlsView() }
-        case .playlist(let summary): stacked { PlaylistView(summary: summary) }
+        case .playlists: stacked { PlaylistsView().keepsTitlebar() }
+        case .controls: stacked { LibraryControlsView().keepsTitlebar() }
+        case .playlist(let id):
+            if let playlist = summary.playlists.first(where: { $0.id == id }) {
+                stacked { PlaylistView(summary: playlist) }
+            } else {
+                stacked { PlaylistsView().keepsTitlebar() }
+            }
         case .following: stacked { FollowingView() }
         case .requests: stacked { RequestsView() }
         case .downloads: stacked { DownloadsView() }
@@ -175,20 +166,21 @@ private struct MacPlayerBar: View {
         HStack(spacing: 18) {
             HStack(spacing: 16) {
                 Button { player.shuffleUpcoming() } label: { Image(systemName: "shuffle") }
-                    .help("Mélanger la pile")
-                Button { player.previous() } label: { Image(systemName: "backward.fill") }
+                    .help("Mélanger la pile").pointer()
+                Button { player.previous() } label: { Image(systemName: "backward.fill") }.pointer()
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.title2)
                         .frame(width: 24)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                Button { player.next() } label: { Image(systemName: "forward.fill") }
+                .pointer()
+                Button { player.next() } label: { Image(systemName: "forward.fill") }.pointer()
                 Button { cycleRepeat() } label: {
                     Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                         .foregroundStyle(player.repeatMode == .off ? Color.primary : Color.sage)
                 }
-                .help("Répéter")
+                .help("Répéter").pointer()
             }
 
             Button { showsPlayer = true } label: {
@@ -213,12 +205,14 @@ private struct MacPlayerBar: View {
                 .contentShape(.rect)
             }
             .help("Ouvrir le lecteur")
+            .pointer()
 
             HStack(spacing: 16) {
                 toggle(.lyrics, "quote.bubble", help: "Paroles")
                 toggle(.queue, "list.bullet", help: "À suivre")
-                RoutePicker().frame(width: 24, height: 24)
+                RoutePicker().frame(width: 24, height: 24).pointer()
                 Button { showsVolume.toggle() } label: { Image(systemName: "speaker.wave.2.fill") }
+                    .pointer()
                     .popover(isPresented: $showsVolume) {
                         VolumeBar().frame(width: 220).padding().foregroundStyle(.secondary)
                     }
@@ -244,6 +238,7 @@ private struct MacPlayerBar: View {
             Image(systemName: symbol).foregroundStyle(inspector == kind ? Color.sage : Color.primary)
         }
         .help(help)
+        .pointer()
     }
 }
 #endif

@@ -25,6 +25,7 @@ struct SuggestionQueueView: View {
                             ),
                             alreadyThere: item.inLibrary
                         )
+                        .pointer()
                     }
                 }
                 .listStyle(.plain)
