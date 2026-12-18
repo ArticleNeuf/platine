@@ -124,7 +124,7 @@ struct HomeView: View {
                             #endif
                         }
                     }
-                    .padding(.vertical)
+                    .rootPagePadding()
                 }
             }
             .defaultScrollAnchor(DebugScreen.anchor)

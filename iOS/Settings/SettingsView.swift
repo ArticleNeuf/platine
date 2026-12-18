@@ -45,12 +45,16 @@ struct SettingsView: View {
                     Button("Ajouter un compte", systemImage: "person.badge.plus", action: add)
                         .buttonStyle(.glass).pointer()
                 }
-                SettingsCard("Serveur", footer: "Celui des comptes que tu ajoutes ; chaque compte garde le sien.") { serverRow }
+                SettingsCard("Serveur") {
+                    cardLink { serverSettings } label: {
+                        row("DroppedNeedle", symbol: "server.rack", color: .brand) { EmptyView() }
+                    }
+                }
 
                 myAccount
                 connectionsCard
                 if preferences != nil { listening }
-                tabCards
+                tabCard(.personalize)
                 signOut
                 DemoCredits()
             }
@@ -130,16 +134,25 @@ struct SettingsView: View {
         }
     }
 
-    private var tabCards: some View {
-        ForEach(SettingsTab.Tier.allCases, id: \.self) { tier in
-            let tabs = SettingsTab.all.filter { $0.tier == tier && (session.isAdmin || !$0.adminOnly) }
-            SettingsCard(tier.title) {
-                ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
-                    if index > 0 { rowDivider }
-                    cardLink { tab.destination } label: {
-                        row(tab.title, symbol: tab.symbol, color: tab.color, brand: tab.brand) {
-                            if tab.adminOnly { Text("Admin").font(.caption).foregroundStyle(Color.sky) }
-                        }
+    private var serverSettings: some View {
+        @Bindable var session = session
+        return SettingsPage("DroppedNeedle") {
+            SettingsCard("Connexion", footer: "Cette adresse est proposée quand tu ajoutes un compte. Les comptes existants gardent leur serveur.") {
+                ServerField("Adresse", prompt: "https://", text: $session.server)
+            }
+            tabCard(.setup)
+            tabCard(.system)
+        }
+    }
+
+    private func tabCard(_ tier: SettingsTab.Tier) -> some View {
+        let tabs = SettingsTab.all.filter { $0.tier == tier && (session.isAdmin || !$0.adminOnly) }
+        return SettingsCard(tier.title) {
+            ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
+                if index > 0 { rowDivider }
+                cardLink { tab.destination } label: {
+                    row(tab.title, symbol: tab.symbol, color: tab.color, brand: tab.brand) {
+                        if tab.adminOnly { Text("Admin").font(.caption).foregroundStyle(Color.sky) }
                     }
                 }
             }
@@ -157,7 +170,7 @@ struct SettingsView: View {
             .buttonStyle(.plain).pointer()
             EchoWordmark(.platine, size: 20)
                 .padding(.top, 12)
-            Text("Version \(Bundle.main.marketingVersion) · pressée pour DroppedNeedle \(version ?? "…")\n\(session.server)")
+            Text("Version \(Bundle.main.marketingVersion) · pressée pour DroppedNeedle \(version ?? "…")")
                 .font(.footnote).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
                 .multilineTextAlignment(.center)
@@ -185,11 +198,6 @@ struct SettingsView: View {
                 #endif
             }
         }
-    }
-
-    private var serverRow: some View {
-        @Bindable var session = session
-        return ServerField("DroppedNeedle", prompt: "https://", text: $session.server)
     }
 
     private func use(_ account: Account) {
@@ -468,7 +476,7 @@ enum Service {
 /// Les onglets des réglages du web (`frontend/src/routes/settings/+page.svelte`),
 /// avec ceux que seuls les admins voient (`settingsTabs.ts`).
 struct SettingsTab: Identifiable {
-    enum Tier: CaseIterable {
+    enum Tier {
         case setup, personalize, system
 
         var title: String {

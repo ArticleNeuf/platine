@@ -43,7 +43,7 @@ struct LibraryView: View {
                         .padding(.horizontal)
                     }
                 }
-                .padding(.vertical)
+                .rootPagePadding()
             }
             .pageBackground()
             #if targetEnvironment(macCatalyst)

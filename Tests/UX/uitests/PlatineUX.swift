@@ -34,6 +34,32 @@ final class PlatineUX: XCTestCase {
         XCTAssertTrue(app.staticTexts["Téléchargements"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    func testReglagesServeur() {
+        let app = demo(["-platineTab", "home"])
+        let avatar = app.navigationBars.buttons["accountMenu"]
+        XCTAssertTrue(avatar.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+        avatar.tap()
+        app.buttons["Compte"].tap()
+
+        let server = app.buttons["DroppedNeedle"]
+        let address = app.textFields["Adresse"]
+        XCTAssertTrue(server.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(address.exists)
+        XCTAssertFalse(app.staticTexts["Configuration"].exists)
+        XCTAssertFalse(app.staticTexts["Système"].exists)
+        if !server.isHittable { app.swipeUp(velocity: .slow) }
+        server.tap()
+
+        XCTAssertTrue(address.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Configuration"].exists)
+        XCTAssertTrue(app.staticTexts["Système"].exists)
+        XCTAssertFalse(app.staticTexts["Personnalisation"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(server.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Personnalisation"].exists)
+        XCTAssertFalse(address.exists)
+    }
+
     func testDemandesDepuisDecouvrir() {
         let app = demo(["-platineTab", "discover"])
         let requests = app.navigationBars.buttons["Demandes"]
