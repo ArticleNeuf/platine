@@ -3,20 +3,29 @@ import Synchronization
 
 /// Le mode démo, pour l'App Review : « demo » dans le champ Serveur, n'importe quel identifiant.
 /// Un faux DroppedNeedle répond depuis l'app (`DemoServer`, rien ne sort) ; les morceaux et les
-/// pochettes viennent de Git LFS (`Demo/media` du dépôt), pas du build.
+/// pochettes viennent du dossier de ressources Demo/media.
 // ponytail: une discothèque figée de trois albums ; demandes, concerts et suivis restent vides.
 nonisolated enum Demo {
     static let server = URL(string: "https://demo.platine.invalid")!
-    static let media = URL(string: "https://media.githubusercontent.com/media/cbrunie/platine/main/Demo/media/")!
+    private static let remote = URL(string: "https://media.githubusercontent.com/media/cbrunie/platine/main/Demo/media/")!
 
     static func isDemo(_ url: URL) -> Bool { url.host() == server.host() }
-    static func stream(_ track: String) -> URL { media.appending(path: "\(track).mp3") }
+    static func stream(_ track: String) -> URL { media("\(track).mp3") }
 
-    /// Une image de l'API (pochette d'album, photo d'artiste) : son fichier sur Git LFS.
+    /// Une copie du dépôt sans git-lfs ne contient que les petits pointeurs texte.
+    private static func media(_ filename: String) -> URL {
+        if let file = Bundle.main.url(forResource: filename, withExtension: nil, subdirectory: "media"),
+           let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 1_024 {
+            return file
+        }
+        return remote.appending(path: filename)
+    }
+
+    /// Retrouver la pochette ou la photo de l’artiste à partir du chemin de l’API.
     static func image(_ path: String) -> URL? {
         let parts = path.split(separator: "?")[0].split(separator: "/").map(String.init)
         guard let id = parts.first(where: { UUID(uuidString: $0) != nil }) else { return nil }
-        return media.appending(path: (parts.contains("artist") ? "artist-" : "cover-") + id + ".jpg")
+        return media((parts.contains("artist") ? "artist-" : "cover-") + id + ".jpg")
     }
 
     // MARK: Discothèque (musique sous licence CC BY, voir Demo/CREDITS.md)
@@ -108,8 +117,8 @@ nonisolated final class DemoServer: URLProtocol {
 
     static func respond(_ method: String, _ path: [String], _ query: [String: String], _ body: [String: Any]) -> (Int, Any?) {
         let part = { (index: Int) in path.indices.contains(index) ? path[index] : "" }
-        let text = query["q"]?.lowercased() ?? ""
-        func matches(_ value: String) -> Bool { text.isEmpty || value.lowercased().contains(text) }
+        let text = query["q"] ?? ""
+        func matches(_ value: String) -> Bool { text.isEmpty || value.localizedStandardContains(text) }
         let me: [String: Any] = ["id": "demo", "display_name": "Démo", "role": "user", "username": "demo"]
 
         switch (method, part(0), part(1), part(2), part(3)) {

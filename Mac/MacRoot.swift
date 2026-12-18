@@ -11,6 +11,9 @@ struct MacRoot: View {
     @Environment(Session.self) private var session
     @Environment(Player.self) private var player
     @State private var page: Page? = .home
+    // Le lecteur remplace le navigateur. La recherche doit lui survivre.
+    @State private var searchText = SearchView.initialQuery
+    @State private var searchPath = NavigationPath()
     private var summary: NavigationSummary { NavigationSummary.shared }
     @State private var inspector: Inspector?
     @State private var columns = NavigationSplitViewVisibility.all
@@ -126,7 +129,7 @@ struct MacRoot: View {
         #endif
         case .home: HomeView()
         case .discover: HomeView(page: .discover)
-        case .search: SearchView()
+        case .search: SearchView(text: $searchText, path: $searchPath)
         case .recent: stacked { RecentAlbumsView().keepsTitlebar() }
         case .artists: stacked { ArtistsView() }
         case .albums: stacked { AlbumsView() }
@@ -160,78 +163,139 @@ private struct MacPlayerBar: View {
 
     @Environment(Player.self) private var player
     @State private var showsVolume = false
+    @State private var showsOptions = false
 
     var body: some View {
-        let track = player.current
-        HStack(spacing: 18) {
-            HStack(spacing: 16) {
-                Button { player.shuffleUpcoming() } label: { Image(systemName: "shuffle") }
-                    .help("Mélanger la pile").pointer()
-                Button { player.previous() } label: { Image(systemName: "backward.fill") }.pointer()
-                Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title2)
-                        .foregroundStyle(.white)
-                        .frame(width: 24)
-                        .contentTransition(.symbolEffect(.replace))
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 18) {
+                HStack(spacing: 16) {
+                    shuffle
+                    transport
+                    repeatButton
                 }
-                .pointer()
-                Button { player.next() } label: { Image(systemName: "forward.fill") }.pointer()
-                Button { cycleRepeat() } label: {
-                    Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                        .foregroundStyle(player.repeatMode == .off ? Color.primary : Color.echoButton)
+                currentTrack(compact: false)
+                HStack(spacing: 16) {
+                    outputs
+                    Button("Volume", systemImage: "speaker.wave.2.fill") { showsVolume.toggle() }
+                        .help("Volume").pointer()
+                        .popover(isPresented: $showsVolume) { volume }
                 }
-                .help("Répéter").pointer()
             }
+            .padding(.horizontal, 20)
 
-            Button { showsPlayer = true } label: {
-                HStack(spacing: 10) {
+            // Avec l’inspecteur ouvert, garder le morceau et les commandes de lecture à portée.
+            HStack(spacing: 12) {
+                currentTrack(compact: true)
+                transport
+                Button("Options de lecture", systemImage: "ellipsis.circle") { showsOptions.toggle() }
+                    .help("Options de lecture").pointer()
+                    .popover(isPresented: $showsOptions) {
+                        VStack(spacing: 16) {
+                            HStack(spacing: 20) {
+                                shuffle
+                                repeatButton
+                                outputs
+                            }
+                            .buttonStyle(.plain)
+                            .labelStyle(.iconOnly)
+                            volume
+                        }
+                        .padding(.top)
+                    }
+            }
+            .padding(.horizontal, 14)
+        }
+        .buttonStyle(.plain)
+        .labelStyle(.iconOnly)
+        .font(.body)
+        .padding(.vertical, 10)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    private var volume: some View {
+        VolumeBar().frame(width: 220).padding().foregroundStyle(.secondary)
+    }
+
+    private var shuffle: some View {
+        Button("Mélanger la pile", systemImage: "shuffle") { player.shuffleUpcoming() }
+            .disabled(player.upcoming.count < 2)
+            .help("Mélanger la pile").pointer()
+    }
+
+    private var repeatButton: some View {
+        let mode = switch player.repeatMode {
+        case .off: "Désactivé"
+        case .all: "Toute la pile"
+        case .one: "Ce morceau"
+        }
+        return Button("Répéter", systemImage: player.repeatMode == .one ? "repeat.1" : "repeat") { cycleRepeat() }
+            .foregroundStyle(player.repeatMode == .off ? Color.primary : Color.echoButton)
+            .accessibilityValue(mode)
+            .help("Répéter · \(mode)").pointer()
+    }
+
+    @ViewBuilder private var transport: some View {
+        let play = player.isPlaying ? "Pause" : player.error != nil ? "Réessayer" : "Lecture"
+        Button("Précédent", systemImage: "backward.fill") { player.previous() }
+            .disabled(player.current == nil)
+            .help("Précédent").pointer()
+        Button(play, systemImage: player.isPlaying ? "pause.fill" : "play.fill") { player.toggle() }
+            .font(.title2)
+            .foregroundStyle(.white)
+            .frame(width: 24)
+            .contentTransition(.symbolEffect(.replace))
+            .help(play).pointer()
+        Button("Suivant", systemImage: "forward.fill") { player.next() }
+            .disabled(!player.canSkipForward)
+            .help("Suivant").pointer()
+    }
+
+    @ViewBuilder private var outputs: some View {
+        toggle(.lyrics, "quote.bubble", help: "Paroles")
+        toggle(.queue, "list.bullet", help: "À suivre")
+        RoutePicker().frame(width: 24, height: 24).pointer().help("AirPlay")
+    }
+
+    private func currentTrack(compact: Bool) -> some View {
+        let track = player.current
+        return Button { showsPlayer = true } label: {
+            HStack(spacing: 10) {
+                if !compact {
                     if let cover = track?.cover {
                         Cover(path: cover, size: 38, radius: 5)
                     } else {
                         Image("Record").resizable().scaledToFit().frame(width: 38, height: 38).accessibilityHidden(true)
                     }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(track?.title ?? "Platine à l'arrêt").font(.callout.weight(.semibold)).oneLine()
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(track?.title ?? "Platine à l'arrêt").font(.callout.weight(.semibold)).oneLine()
+                    if let error = player.error {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .labelStyle(.titleAndIcon).font(.caption).foregroundStyle(.yellow).oneLine()
+                    } else {
                         Text(track.map { "\($0.artist) — \($0.album)" } ?? " ")
                             .font(.caption).foregroundStyle(.secondary).oneLine()
-                        // La progression, fine comme celle de Musique.
-                        GeometryReader { geometry in
-                            Capsule().fill(.white.opacity(0.15))
-                                .overlay(alignment: .leading) {
-                                    Capsule().fill(Color.echoGradient)
-                                        .frame(width: geometry.size.width * progress)
-                                }
-                        }
-                        .frame(height: 3)
                     }
-                    .frame(width: 260, alignment: .leading)
+                    GeometryReader { geometry in
+                        Capsule().fill(.white.opacity(0.15))
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(Color.echoGradient)
+                                    .frame(width: geometry.size.width * progress)
+                            }
+                    }
+                    .frame(height: 3)
                 }
-                .contentShape(.rect)
+                .frame(minWidth: compact ? 0 : 260, maxWidth: 260, alignment: .leading)
             }
-            .help("Ouvrir le lecteur")
-            .pointer()
-
-            HStack(spacing: 16) {
-                toggle(.lyrics, "quote.bubble", help: "Paroles")
-                toggle(.queue, "list.bullet", help: "À suivre")
-                RoutePicker().frame(width: 24, height: 24).pointer()
-                Button { showsVolume.toggle() } label: { Image(systemName: "speaker.wave.2.fill") }
-                    .pointer()
-                    .popover(isPresented: $showsVolume) {
-                        VolumeBar().frame(width: 220).padding().foregroundStyle(.secondary)
-                    }
-            }
+            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .font(.body)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .glassEffect(.regular, in: .capsule)
+        .help(player.error ?? "Ouvrir le lecteur")
+        .accessibilityHint("Ouvrir le lecteur")
+        .pointer()
     }
 
     private var progress: CGFloat {
-        player.duration > 0 ? CGFloat(min(player.elapsed / player.duration, 1)) : 0
+        CGFloat(PlaybackProgress.fraction(at: player.elapsed, duration: player.duration))
     }
 
     private func cycleRepeat() {
@@ -239,9 +303,12 @@ private struct MacPlayerBar: View {
     }
 
     private func toggle(_ kind: MacRoot.Inspector, _ symbol: String, help: String) -> some View {
-        Button { inspector = inspector == kind ? nil : kind } label: {
-            Image(systemName: symbol).foregroundStyle(inspector == kind ? Color.echoButton : Color.primary)
+        Button(help, systemImage: symbol) {
+            showsOptions = false
+            inspector = inspector == kind ? nil : kind
         }
+        .foregroundStyle(inspector == kind ? Color.echoButton : Color.primary)
+        .accessibilityAddTraits(inspector == kind ? .isSelected : [])
         .help(help)
         .pointer()
     }

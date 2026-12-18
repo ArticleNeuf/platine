@@ -6,7 +6,7 @@ struct MiniPlayer: View {
 
     var body: some View {
         let track = player.current
-        MiniPlayerBar(title: track?.title ?? "Platine à l'arrêt", subtitle: track?.artist, error: player.error,
+        MiniPlayerBar(title: track?.title ?? "Écouter le bac", subtitle: track?.artist, error: player.error,
                       playing: player.isPlaying, playPauseColor: .white, toggle: { player.toggle() }) {
             Group {
                 if let cover = track?.cover {
@@ -26,12 +26,15 @@ struct MiniPlayer: View {
             }
             .accessibilityHidden(true)
         } trailing: {
-            Button { player.next() } label: {
-                Image(systemName: "forward.fill").frame(width: 36, height: 36)
+            if track != nil {
+                Button { player.next() } label: {
+                    Image(systemName: "forward.fill").frame(width: 44, height: 44).contentShape(.rect)
+                }
+                .accessibilityLabel("Suivant")
+                .pointer()
+                .clickDisabled(!player.canSkipForward)
             }
-            .accessibilityLabel("Suivant")
-            .pointer()
-            .clickDisabled(track == nil)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }

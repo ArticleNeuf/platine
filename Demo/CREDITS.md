@@ -8,4 +8,4 @@ Musique sous licence Creative Commons Attribution :
 - *Comédies* et *Suspense* : sélections de morceaux de Kevin MacLeod (incompetech.com) —
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Pochettes dessinées pour la démo.
 
-Fabriqués par `make-assets.sh` (MP3 128 kb/s), servis par Git LFS, hors du build de l'app.
+Fabriqués par `make-assets.sh` (MP3 128 kb/s), stockés dans Git LFS et inclus dans l’app pour l’écoute hors ligne.

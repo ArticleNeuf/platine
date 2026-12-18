@@ -15,6 +15,13 @@ suggestions, recherche et demandes d'albums, suivi des demandes et du Wanted.
   - `Mac/` : Mac Catalyst, même target `Platine` que `iOS/` ;
   - `TV/` : Apple TV, target `PlatineTV`.
 
+Pour commencer sans serveur, choisir « Essayer la démo » sur l’écran de connexion.
+
+Les morceaux et les pochettes de la démo sont inclus dans les deux cibles depuis `Demo/media`.
+Exécuter `git lfs pull` avant de compiler pour pouvoir écouter hors ligne.
+Si les fichiers sont de simples pointeurs Git LFS, Platine tente de charger les médias à distance.
+Les [crédits des artistes](Demo/CREDITS.md) accompagnent les fichiers dans l’app.
+
 ## Interface partagée
 
 Placer le dépôt [coulisse](https://github.com/cbrunie/coulisse) dans `../coulisse` avec une

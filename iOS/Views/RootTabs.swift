@@ -16,6 +16,9 @@ struct RootTabs: View {
         #endif
     }()
     @State private var sidebarOpen = false
+    // Changer d’orientation recrée les onglets, mais la recherche reste ouverte.
+    @State private var searchText = SearchView.initialQuery
+    @State private var searchPath = NavigationPath()
     private var summary: NavigationSummary { NavigationSummary.shared }
     /// L'iPad ne masque des onglets de sa barre du haut que si elle est personnalisable ; on
     /// coupe ensuite la personnalisation elle-même, ce qui retire le bouton « Modifier ».
@@ -56,7 +59,9 @@ struct RootTabs: View {
                 .customizationID("library")
                 .customizationBehavior(.disabled, for: .automatic, .sidebar, .tabBar)
                 .defaultVisibility(sidebar && landscape ? .hidden : .automatic, for: .sidebar)
-            Tab("Rechercher", systemImage: "magnifyingglass", value: "search", role: .search) { SearchView() }
+            Tab("Rechercher", systemImage: "magnifyingglass", value: "search", role: .search) {
+                SearchView(text: $searchText, path: $searchPath)
+            }
                 .customizationID("search")
                 .customizationBehavior(.disabled, for: .automatic, .sidebar, .tabBar)
 

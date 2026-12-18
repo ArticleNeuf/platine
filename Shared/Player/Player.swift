@@ -42,6 +42,8 @@ final class Player {
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var upcoming: ArraySlice<Track> { queue.isEmpty ? [] : queue[(index + 1)...] }
+    /// La commande manuelle attend un vrai morceau suivant, même pendant le remplissage.
+    var canSkipForward: Bool { !upcoming.isEmpty || (repeatMode == .all && queue.count > 1) }
 
     /// Le morceau en cours, et derrière lui le suivant déjà préparé : il démarre sans blanc.
     @ObservationIgnored private let player = AVQueuePlayer()
@@ -220,13 +222,8 @@ final class Player {
     }
 
     func next() {
-        guard index + 1 < queue.count else {
-            pause()
-            seek(to: 0)
-            return
-        }
-        index += 1
-        load()
+        guard canSkipForward else { return }
+        jump(to: upcoming.isEmpty ? 0 : index + 1)
     }
 
     /// Comme partout : au début du morceau on revient au précédent, sinon on le reprend.
@@ -446,10 +443,12 @@ final class Player {
 
     private static func item(for track: Track, using client: DroppedNeedle) -> AVPlayerItem {
         // ponytail: clé AVURLAsset non documentée mais répandue ; un AVAssetResourceLoader si Apple la retire.
-        var options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": client.authHeaders]
-        // Mode démo : Git LFS sert les MP3 en `application/octet-stream`.
-        if Demo.isDemo(client.server) { options[AVURLAssetOverrideMIMETypeKey] = "audio/mpeg" }
-        let asset = AVURLAsset(url: client.streamURL(track.id), options: options)
+        let url = client.streamURL(track.id)
+        if url.isFileURL { return AVPlayerItem(url: url) }
+        let options: [String: Any] = Demo.isDemo(client.server)
+            ? [AVURLAssetOverrideMIMETypeKey: "audio/mpeg"]
+            : ["AVURLAssetHTTPHeaderFieldsKey": client.authHeaders]
+        let asset = AVURLAsset(url: url, options: options)
         return AVPlayerItem(asset: asset)
     }
 
@@ -513,6 +512,10 @@ final class Player {
             preloadNext()
         case .all where index + 1 >= queue.count:
             jump(to: 0)
+        case .off where upcoming.isEmpty:
+            // Seule la fin naturelle remet le dernier morceau au début.
+            pause()
+            seek(to: 0)
         default:
             next()
         }
@@ -550,7 +553,11 @@ final class Player {
         pendingSeek = PlaybackSeek()
         player.pause()
         isPlaying = false
-        error = message ?? "Lecture impossible"
+        if let client, Demo.isDemo(client.server) {
+            error = "Ce morceau de démo est indisponible."
+        } else {
+            error = message ?? "Lecture impossible"
+        }
         updateNowPlaying()
     }
 
@@ -613,8 +620,13 @@ final class Player {
     /// Pose les disques du bac sur la platine.
     func playCrate() async {
         let generation = queueGeneration
-        guard let client, let crate = try? await client.crate(), !crate.items.isEmpty, client.cache.isValid,
-              !Task.isCancelled, generation == queueGeneration else { return }
+        guard let client else { return }
+        let crate = try? await client.crate()
+        guard client.cache.isValid, !Task.isCancelled, generation == queueGeneration else { return }
+        guard let crate, !crate.items.isEmpty else {
+            if current == nil { error = crate == nil ? "Bac indisponible. Réessaie." : "Le bac est vide." }
+            return
+        }
         play(crate.items.map(\.track), using: client)
     }
 
@@ -670,7 +682,11 @@ final class Player {
         center.playCommand.addTarget { [weak self] _ in self?.resume(); return .success }
         center.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
         center.togglePlayPauseCommand.addTarget { [weak self] _ in self?.toggle(); return .success }
-        center.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            guard let self, self.canSkipForward else { return .noSuchContent }
+            self.next()
+            return .success
+        }
         center.previousTrackCommand.addTarget { [weak self] _ in self?.previous(); return .success }
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }

@@ -237,16 +237,19 @@ struct RequestButton: View {
         switch state {
         case _ where alreadyThere:
             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                .accessibilityLabel("Album demandé ou déjà disponible")
         case .idle:
             Button("Demander") { send() }.buttonStyle(.bordered).controlSize(.small).pointer()
         case .sending:
-            ProgressView()
+            ProgressView().accessibilityLabel("Envoi de la demande")
         case .done:
             Image(systemName: "clock.badge.checkmark").foregroundStyle(.tint)
+                .accessibilityLabel("Demande envoyée")
         case let .failed(message):
-            Button { send() } label: { Image(systemName: "exclamationmark.triangle") }
-                .foregroundStyle(.red)
+            Button("Réessayer") { send() }
+                .buttonStyle(.bordered).controlSize(.small)
                 .help(message)
+                .accessibilityHint(message)
                 .pointer()
         }
     }

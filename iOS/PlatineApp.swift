@@ -70,8 +70,10 @@ struct PlatineApp: App {
                 Button(player.isPlaying ? "Pause" : "Lecture") { player.toggle() }
                     .keyboardShortcut(.space, modifiers: [])
                 Button("Suivant") { player.next() }
+                    .disabled(!player.canSkipForward)
                     .keyboardShortcut(.rightArrow, modifiers: .command)
                 Button("Précédent") { player.previous() }
+                    .disabled(player.current == nil)
                     .keyboardShortcut(.leftArrow, modifiers: .command)
                 Divider()
                 Button("Ouvrir le lecteur") { showsPlayer = true }
@@ -164,6 +166,11 @@ private struct RootView: View {
         }
         #if DEBUG
         .task {
+            // Le même lancement de démonstration que sur Apple TV, uniquement en Debug.
+            if session.client == nil, UserDefaults.standard.bool(forKey: "platineDemo") {
+                session.server = "demo"
+                try? await session.login(username: "demo", password: "demo")
+            }
             Task { await DebugScreen.runScrollScript() }
             if UserDefaults.standard.bool(forKey: "platineSeedHistory"), let client = session.client,
                let playlist = try? await client.playlists().playlists.first,

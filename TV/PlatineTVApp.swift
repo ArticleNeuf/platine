@@ -63,8 +63,10 @@ private struct TVRoot: View {
                 }
                 .tabViewStyle(.sidebarAdaptable)
                 .environment(\.client, client)
-                // Un disque posé, d'où qu'il vienne : la platine en grand.
-                .onChange(of: player.queue.first?.id) { _, first in if first != nil { tab = .nowPlaying } }
+                // Une nouvelle lecture peut commencer sur une autre plage du même album.
+                .onChange(of: player.queueGeneration) { _, _ in
+                    if player.current != nil { tab = .nowPlaying }
+                }
                 // La pile vidée, l'onglet disparaît : retour à l'accueil.
                 .onChange(of: player.current == nil) { _, stopped in if stopped, tab == .nowPlaying { tab = .home } }
                 #if DEBUG
@@ -203,6 +205,7 @@ private struct TVSettings: View {
                         .accessibilityLabel("Ajouter un compte")
                 }
             }
+            DemoCredits()
             EchoWordmark(.platine, size: 32)
                 .frame(maxWidth: .infinity)
         }

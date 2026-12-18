@@ -10,6 +10,7 @@ import SwiftUI
 struct TVNowPlaying: View {
     @Environment(Player.self) private var player
     @Environment(\.client) private var client
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @AppStorage("turntable") private var turntable = false
     @State private var lyrics = false
     /// Le carrousel de la file ; sans lui, le seul morceau en cours.
@@ -58,8 +59,19 @@ struct TVNowPlaying: View {
             // Au réveil, le focus revient au bouton qu'on avait, pas à la pochette.
             if !idle, let lastControl { focus = lastControl }
         }
+        .onChange(of: player.queueGeneration) { _, _ in
+            // Une lecture lancée depuis la fiche ouverte dans « Infos » ramène au lecteur.
+            pushed = nil
+            info = false
+            browsing = nil
+            picked = nil
+            wake()
+        }
+        .onChange(of: player.isPlaying) { _, _ in wake() }
+        .onChange(of: voiceOver) { _, _ in wake() }
         .onMoveCommand { _ in wake() }
         .task(id: touched) {
+            guard !voiceOver else { return }
             try? await Task.sleep(for: Self.idleAfter)
             #if DEBUG
             // `-platineAwake YES` : jamais au repos, pour les captures.
@@ -192,7 +204,10 @@ struct TVNowPlaying: View {
             .offset(y: idle ? 70 : 0)
             // Sous le carrousel, tout s'efface au repos, sans que rien ne bouge.
             VStack(spacing: 0) {
-                buttons.frame(height: 70)
+                Group {
+                    if let error = player.error { playbackFailure(error) } else { buttons }
+                }
+                .frame(height: 70)
                 progress.padding(.top, 46)
                 bottom.frame(height: 80).padding(.top, 14)
             }
@@ -326,6 +341,30 @@ struct TVNowPlaying: View {
 
     // MARK: Commandes
 
+    /// Après les tentatives automatiques, garder la file et le choix de passer la plage.
+    private func playbackFailure(_ message: String) -> some View {
+        HStack(spacing: 32) {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 26, weight: .medium))
+                .lineLimit(2)
+            Spacer(minLength: 0)
+            Button { player.resume() } label: { PanelLabel("Réessayer", "arrow.clockwise") }
+                .buttonStyle(RoundStyle(shape: .capsule, selected: true))
+            if player.canSkipForward {
+                Button { player.next() } label: { PanelLabel("Suivant", "forward.fill") }
+                    .buttonStyle(RoundStyle(shape: .capsule))
+            }
+        }
+    }
+
+    private var repeatValue: String {
+        switch player.repeatMode {
+        case .off: "Désactivée"
+        case .one: "Morceau en cours"
+        case .all: "Toute la file"
+        }
+    }
+
     /// Aléatoire, répétition, cœur et « ••• », à droite.
     private var buttons: some View {
         HStack(spacing: 24) {
@@ -334,9 +373,13 @@ struct TVNowPlaying: View {
             // à leur place (cœur et « ••• » sont calés à droite, rien ne bouge).
             Group {
                 round("shuffle", "shuffle") { player.shuffleUpcoming() }
+                    .accessibilityLabel("Mélanger les morceaux à venir")
+                    .disabled(player.upcoming.count < 2)
                 round(player.repeatMode == .one ? "repeat.1" : "repeat", "repeat", selected: player.repeatMode != .off) {
                     player.cycleRepeat()
                 }
+                .accessibilityLabel("Répétition")
+                .accessibilityValue(repeatValue)
             }
             .opacity(queue && !lyrics ? 1 : 0)
             .disabled(!queue || lyrics)
@@ -346,6 +389,7 @@ struct TVNowPlaying: View {
                 round(liked ? "heart.fill" : "heart", "heart", selected: liked) {
                     Task { await hearts.toggle(track, client) }
                 }
+                .accessibilityLabel(liked ? "Retirer des coups de cœur" : "Ajouter aux coups de cœur")
                 Menu {
                     if let route = track.albumRoute { Button("Voir l'album", systemImage: "square.stack") { pushed = route } }
                     if let route = track.artistRoute { Button("Voir l'artiste", systemImage: "music.microphone") { pushed = route } }
@@ -354,6 +398,7 @@ struct TVNowPlaying: View {
                 }
                 .buttonStyle(RoundStyle())
                 .focused($focus, equals: .control("more"))
+                .accessibilityLabel("Actions du morceau")
             }
         }
     }
@@ -403,18 +448,34 @@ struct TVNowPlaying: View {
                 .foregroundStyle(.white.opacity(focused ? 1 : 0.75))
             }
             .frame(height: 52)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Position de lecture")
+            .accessibilityValue("\(clock(position)) sur \(clock(player.duration))")
         }
         .animation(.easeOut(duration: 0.2), value: focused)
         .focusable()
         .focused($focus, equals: .control("progress"))
         .onMoveCommand { direction in
             switch direction {
-            case .left: player.seek(to: max(player.elapsed - 10, 0))
-            case .right: player.seek(to: min(player.elapsed + 10, player.duration))
+            case .left: movePlayback(by: -10)
+            case .right: movePlayback(by: 10)
             default: break
             }
         }
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .decrement: movePlayback(by: -10)
+            case .increment: movePlayback(by: 10)
+            @unknown default: break
+            }
+        }
         .onTapGesture { player.toggle() }
+    }
+
+    private func movePlayback(by seconds: Double) {
+        wake()
+        guard player.duration.isFinite, player.duration > 0 else { return }
+        player.seek(to: player.elapsed + seconds)
     }
 
     /// « Infos » à gauche, lecture/pause au centre, le choix de l'affichage à droite.
@@ -436,6 +497,7 @@ struct TVNowPlaying: View {
                 .buttonStyle(RoundStyle(selected: turntable))
                 .focused($focus, equals: .control("turntable"))
                 .accessibilityLabel("Platine")
+                .accessibilityAddTraits(turntable ? .isSelected : [])
                 // Le blanc est réservé au focus de la télécommande.
                 // L'un ou l'autre, ou aucun : les paroles cachent le carrousel.
                 HStack(spacing: 6) {
@@ -457,6 +519,7 @@ struct TVNowPlaying: View {
             }
             .buttonStyle(RoundStyle())
             .focused($focus, equals: .control("toggle"))
+            .accessibilityLabel(player.isPlaying ? "Pause" : "Lecture")
         }
     }
 
@@ -467,6 +530,7 @@ struct TVNowPlaying: View {
         .buttonStyle(RoundStyle(resting: false, selected: on))
         .focused($focus, equals: .control(label))
         .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

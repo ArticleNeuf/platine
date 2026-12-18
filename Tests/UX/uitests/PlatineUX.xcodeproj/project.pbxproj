@@ -1,0 +1,21 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 56;
+ objects = {
+  100000000000000000000001 = { isa = PBXProject; buildConfigurationList = 100000000000000000000009; compatibilityVersion = "Xcode 14.0"; developmentRegion = fr; knownRegions = ( fr, Base, ); mainGroup = 100000000000000000000002; productRefGroup = 100000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (100000000000000000000004,); };
+  100000000000000000000002 = { isa = PBXGroup; children = (100000000000000000000006,100000000000000000000003,); sourceTree = "<group>"; };
+  100000000000000000000003 = { isa = PBXGroup; children = (100000000000000000000005,); name = Products; sourceTree = "<group>"; };
+  100000000000000000000004 = { isa = PBXNativeTarget; buildConfigurationList = 10000000000000000000000A; buildPhases = (100000000000000000000008,); buildRules = (); dependencies = (); name = PlatineUX; productName = PlatineUX; productReference = 100000000000000000000005; productType = "com.apple.product-type.bundle.ui-testing"; };
+  100000000000000000000005 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PlatineUX.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+  100000000000000000000006 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatineUX.swift; sourceTree = "<group>"; };
+  100000000000000000000007 = { isa = PBXBuildFile; fileRef = 100000000000000000000006; };
+  100000000000000000000008 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000007,); runOnlyForDeploymentPostprocessing = 0; };
+  100000000000000000000009 = { isa = XCConfigurationList; buildConfigurations = (10000000000000000000000B,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+  10000000000000000000000A = { isa = XCConfigurationList; buildConfigurations = (10000000000000000000000C,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+  10000000000000000000000B = { isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 26.0; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; CLANG_ENABLE_MODULES = YES; }; };
+  10000000000000000000000C = { isa = XCBuildConfiguration; name = Debug; buildSettings = { PRODUCT_NAME = PlatineUX; PRODUCT_BUNDLE_IDENTIFIER = fr.cbrunie.PlatineUX; GENERATE_INFOPLIST_FILE = YES; TARGETED_DEVICE_FAMILY = 1; SUPPORTED_PLATFORMS = iphonesimulator; }; };
+ };
+ rootObject = 100000000000000000000001;
+}

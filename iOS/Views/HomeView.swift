@@ -36,7 +36,10 @@ struct HomeView: View {
                         Text(title).font(.display(30, relativeTo: .largeTitle)).padding(.horizontal).padding(.top, -34)
                         #else
                         // Le titre et ses boutons sur une ligne, juste sous l'heure.
-                        PageTitle(title) { headerButtons }.padding(.horizontal).padding(.bottom, -12)
+                        PageTitle(title) { headerButtons }
+                            .padding(.horizontal)
+                            .padding(.top, UIDevice.current.userInterfaceIdiom == .pad && !sidebarOpen ? 50 : 0)
+                            .padding(.bottom, -12)
                         #endif
                         if page == .home {
                             if !player.history.isEmpty {
@@ -206,7 +209,9 @@ struct HomeView: View {
                 lastDiscover = ready
                 reloads += 1
             }
-            topPicks((discover.topPicks?.items ?? []).filter { !ignored.contains($0.id) })
+            let picks = (discover.topPicks?.items ?? []).filter { !ignored.contains($0.id) }
+            topPicks(picks)
+            if picks.isEmpty { section("À redécouvrir", discover.rediscover) }
             lounge(discover)
             #if !os(tvOS)
             NavigationLink(value: Route("playlist-discovery") { PlaylistDiscoveryView() }) {

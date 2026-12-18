@@ -461,6 +461,7 @@ nonisolated struct DroppedNeedle: Sendable {
     func image(_ path: String) async throws -> Data {
         if Demo.isDemo(server), !path.hasPrefix("http") {
             guard let url = Demo.image(path) else { throw URLError(.fileDoesNotExist) }
+            if url.isFileURL { return try Data(contentsOf: url) }
             return try await response(URLRequest(url: url)).data
         }
         let url = try LibraryPath.imageURL(server: server, path: path)

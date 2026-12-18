@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fabrique les médias du mode démo (Demo/media, servis par Git LFS, hors du build) :
+# Fabrique les médias du mode démo (Demo/media, stockés dans Git LFS et intégrés à l’app) :
 # la bande originale d'Elephants Dream (Jan Morgenstern, download.blender.org/ED) et des morceaux
 # de Kevin MacLeod (incompetech.com), tous sous licence CC BY. Voir CREDITS.md.
 # Usage : ./make-assets.sh <dossier des MP3 téléchargés>

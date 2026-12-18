@@ -42,6 +42,7 @@ struct SettingsView: View {
                 if preferences != nil { listening }
                 tabCards
                 signOut
+                DemoCredits()
             }
             .toolbar {
                 // Sur Mac et iPad, le compte est une page de la fenêtre : rien à fermer.
@@ -568,5 +569,26 @@ private nonisolated struct AvatarBadge: View {
                 .foregroundStyle(Color.sage)
         }
         #endif
+    }
+}
+
+/// Les crédits restent lisibles hors ligne avec le catalogue de démo.
+struct DemoCredits: View {
+    @Environment(\.client) private var client
+
+    var body: some View {
+        if Demo.isDemo(client.server) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Musique de la démo").font(.headline)
+                Text("Elephants Dream · Jan Morgenstern et Blender Foundation (2006) · CC BY 2.5")
+                Text("Comédies et Suspense · Kevin MacLeod (incompetech.com) · CC BY 4.0")
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(tvOS)
+            .focusable()
+            #endif
+        }
     }
 }

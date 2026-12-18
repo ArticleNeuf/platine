@@ -7,10 +7,12 @@ struct AlbumView: View {
 
     @Environment(\.client) private var client
     @Environment(Player.self) private var player
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var tracks: [Track] = []
     @State private var cachedEntries: [AlbumTrackEntry] = []
     @State private var tint = Color.base300
     @State private var error: String?
+    @State private var reload = 0
     @State private var loaded = false
     /// Les plages du catalogue, quand l'album n'est pas dans les bacs.
     @State private var catalog: CatalogTracks?
@@ -97,7 +99,11 @@ struct AlbumView: View {
         ) {
             Cover(path: album.cover, size: 800, radius: 0)
         } actions: {
-            Button("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext(tracks, using: client) }
+            if !tracks.isEmpty {
+                Button("Lire ensuite", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                    player.playNext(tracks, using: client)
+                }
+            }
             NavigationLink(value: Route("radio-album-\(album.musicbrainzId)") {
                 RadioView(seedType: "album", seedID: catalogID, title: album.name)
             }) { Label("Radio", systemImage: "dot.radiowaves.left.and.right") }
@@ -113,7 +119,7 @@ struct AlbumView: View {
                     }
                 case let .missing(track):
                     TVTrackRow(number: String(track.position), title: track.title, missing: true) {
-                        guard let catalog, !albumRequested else { return }
+                        guard requestsKnown, let catalog, !albumRequested else { return }
                         asking = PanelRequest(cover: album.cover, title: track.title,
                                               subtitle: "\(album.artistName) – \(album.name)",
                                               recording: track.recordingId, request: request(for: track, in: catalog))
@@ -125,7 +131,7 @@ struct AlbumView: View {
     }
 
     private var albumAsk: (label: String, done: Bool, send: () -> Void)? {
-        guard loaded, tracks.isEmpty else { return nil }
+        guard loaded, requestsKnown, tracks.isEmpty else { return nil }
         let label = albumRequested ? "Demandé" : albumFailed ? "Réessayer" : "Demander"
         return (label, albumRequested, requestAlbum)
     }
@@ -144,14 +150,46 @@ struct AlbumView: View {
     }
     #endif
 
-    var body: some View {
-        Group {
+    #if !os(tvOS)
+    private var shuffleButton: some View {
+        Button { player.play(tracks.shuffled(), source: source, using: client) } label: {
+            Image(systemName: "shuffle")
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(minWidth: 30, minHeight: 30)
+        }
+        .buttonStyle(.glass).pointer()
+        .buttonBorderShape(.circle)
+        .accessibilityLabel("Aléatoire")
+    }
+
+    private var playButton: some View {
+        Button { player.play(tracks, source: source, using: client) } label: {
+            Label("Lecture", systemImage: "play.fill")
+                .font(.headline).frame(minWidth: 132, minHeight: 30)
+        }
+        .echoPrimaryButton().pointer()
+    }
+
+    private var nextButton: some View {
+        Button { player.playNext(tracks, using: client) } label: {
+            Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(minWidth: 30, minHeight: 30)
+        }
+        .buttonStyle(.glass).pointer()
+        .buttonBorderShape(.circle)
+        .accessibilityLabel("Lire ensuite")
+    }
+    #endif
+
+    @ViewBuilder
+    private var content: some View {
         #if os(tvOS)
         tvLayout
         #else
         List {
             VStack(spacing: 6) {
-                Cover(path: album.cover, size: 260 * TV.scale, radius: 10)
+                Cover(path: album.cover, size: textSize.isAccessibilitySize ? 120 : 260, radius: 10)
                     .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
                     .padding(.bottom, 12)
                 Text(album.name).font(.display(24, relativeTo: .title2)).multilineTextAlignment(.center)
@@ -171,42 +209,48 @@ struct AlbumView: View {
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.6))
 
-                HStack(spacing: 16) {
-                    Button { player.play(tracks.shuffled(), source: source, using: client) } label: {
-                        Image(systemName: "shuffle").frame(width: 30 * TV.scale, height: 30 * TV.scale)
+                if !tracks.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) {
+                            shuffleButton
+                            playButton
+                            nextButton
+                        }
+                        VStack(spacing: 12) {
+                            playButton
+                            HStack(spacing: 36) {
+                                shuffleButton
+                                nextButton
+                            }
+                        }
                     }
-                    .buttonStyle(.glass).pointer()
-                    .buttonBorderShape(.circle)
-                    .accessibilityLabel("Aléatoire")
-
-                    Button { player.play(tracks, source: source, using: client) } label: {
-                        Label("Lecture", systemImage: "play.fill")
-                            .font(.headline)
-                            .frame(width: 140 * TV.scale, height: 30 * TV.scale)
-                    }
-                    .echoPrimaryButton().pointer()
-
-                    Button { player.playNext(tracks, using: client) } label: {
-                        Image(systemName: "text.line.first.and.arrowtriangle.forward").frame(width: 30 * TV.scale, height: 30 * TV.scale)
-                    }
-                    .buttonStyle(.glass).pointer()
-                    .buttonBorderShape(.circle)
-                    .accessibilityLabel("Lire ensuite")
+                    .padding(.top, 14)
                 }
-                .clickDisabled(tracks.isEmpty)
-                .padding(.top, 14)
-
             }
             .frame(maxWidth: .infinity)
             .listRowBackground(Color.clear)
             .noRowSeparator()
-
 
             rows
         }
         .listStyle(.plain)
         .clearScrollBackground()
         #endif
+    }
+
+    var body: some View {
+        Group {
+            if let error, tracks.isEmpty {
+                ContentUnavailableView {
+                    Label("Morceaux indisponibles", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Réessayer") { reload += 1 }.pointer()
+                }
+            } else {
+                content
+            }
         }
         .background {
             LinearGradient(colors: [tint, tint.mix(with: .black, by: 0.6)], startPoint: .top, endPoint: .bottom)
@@ -231,7 +275,12 @@ struct AlbumView: View {
                 tint = color.mix(with: .black, by: 0.35)
             }
         }
-        .task {
+        .task(id: reload) {
+            error = nil
+            if tracks.isEmpty {
+                loaded = false
+                catalogLoaded = false
+            }
             // Lancer la fiche catalogue en parallèle dès le départ : elle ne dépend pas des plages locales.
             async let catalogTask: Void = loadCatalog()
             // Les plages gardées sur l'appareil d'abord, puis le serveur.
@@ -241,11 +290,15 @@ struct AlbumView: View {
                 do {
                     try await loadTracks()
                     error = nil
+                } catch DroppedNeedle.Failure.status(404, _) where album.releaseGroupMbid != nil {
+                    // Un disque du catalogue peut être absent de la bibliothèque.
+                    error = nil
                 } catch {
                     if !Task.isCancelled { self.error = error.localizedDescription }
                 }
             })
             guard !Task.isCancelled else { return }
+            guard error == nil || !tracks.isEmpty else { return }
             loaded = true
             if tracks.isEmpty {
                 async let requests: Void = refreshRequests(firstTime: true)

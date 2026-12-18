@@ -73,7 +73,9 @@ struct PlayerView: View {
             .scrollPosition($position)
             .scrollIndicators(.never)
             .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y > geometry.containerSize.height / 3
+                // Même une pile vide, haute de quelques lignes, doit permettre le retour aux commandes.
+                let travel = geometry.contentSize.height - geometry.containerSize.height
+                return geometry.contentOffset.y > min(geometry.containerSize.height / 3, max(24, travel / 2))
             } action: { _, past in
                 showsQueue = past
             }
@@ -87,15 +89,16 @@ struct PlayerView: View {
             }
         }
         .overlay(alignment: .top) {
-            Capsule()
-                .fill(.white.opacity(0.4))
-                .frame(width: 40, height: 5)
-                .padding(.top, 8)
-                .frame(width: 120, height: 30, alignment: .top)
-                .contentShape(.rect)
-                .onTapGesture { dismiss() }
-                .accessibilityLabel("Fermer")
-                .accessibilityAddTraits(.isButton)
+            Button { dismiss() } label: {
+                Capsule()
+                    .fill(.white.opacity(0.65))
+                    .frame(width: 40, height: 5)
+                    .padding(.top, 8)
+                    .frame(width: 120, height: 44, alignment: .top)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Fermer le lecteur")
         }
         .foregroundStyle(.white)
         .background {
@@ -218,7 +221,7 @@ struct PlayerView: View {
                     Image(systemName: "forward.fill").frame(width: 52, height: 52)
                 }
                 .accessibilityLabel("Suivant")
-                .disabled(track == nil)
+                .disabled(!player.canSkipForward)
                 Spacer()
             }
             .font(.system(size: 34))
@@ -253,7 +256,8 @@ struct PlayerView: View {
                 Button { scroll(toQueue: !showsQueue) } label: {
                     toggle(on: showsQueue) { Image(systemName: "list.bullet").font(.title3) }
                 }
-                .accessibilityLabel("À suivre")
+                .accessibilityLabel(track == nil ? "Dans le bac" : "À suivre")
+                .accessibilityHint(showsQueue ? "Revenir aux commandes" : "Afficher les morceaux")
             }
             .padding(.horizontal, 20)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

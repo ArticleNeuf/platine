@@ -14,7 +14,6 @@ final class Session {
     #if DEBUG
     static let defaultServer = "https://diffusion.tail1c4018.ts.net:8454"
     #else
-    // ponytail: le champ Serveur s'ouvre sur « https:// », l'utilisateur complète.
     static let defaultServer = "https://"
     #endif
 
@@ -53,6 +52,11 @@ final class Session {
         Keychain.save(nil, for: account.id)
         accounts.removeAll { $0 == account }
         guard let url = URL(string: account.server) else { return }
+        // Une fois le dernier profil de démonstration oublié, proposer une vraie connexion.
+        if accounts.isEmpty, Demo.isDemo(url) {
+            server = ""
+            UserDefaults.standard.set(server, forKey: "server")
+        }
         let profile = ProfileCache(server: url, account: account.id)
         UserDefaults.standard.removeObject(forKey: profile.preferenceKey("searchHistory"))
         ProfilePreferences.shared.remove(forKey: profile.preferenceKey("listenCounts"))
@@ -105,7 +109,7 @@ final class Session {
     }
 
     func login(username: String, password: String) async throws {
-        let text = server.trimmingCharacters(in: .whitespaces)
+        let text = server.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = text.lowercased() == "demo" ? Demo.server : LibraryPath.server(text) else {
             throw URLError(.badURL)
         }

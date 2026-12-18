@@ -9,11 +9,17 @@
 /* Begin PBXBuildFile section */
 		A1000000000000000000F301 /* Coulisse in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F311 /* Coulisse */; };
 		A1000000000000000000F302 /* Coulisse in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000F312 /* Coulisse */; };
+		A1000000000000000000F402 /* media in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F400 /* media */; };
+		A1000000000000000000F412 /* media in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F400 /* media */; };
+		A1000000000000000000F403 /* CREDITS.md in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F401 /* CREDITS.md */; };
+		A1000000000000000000F413 /* CREDITS.md in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000F401 /* CREDITS.md */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		A1000000000000000000F001 /* Platine.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Platine.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1000000000000000000F101 /* PlatineTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PlatineTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1000000000000000000F400 /* media */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Demo/media; sourceTree = "<group>"; };
+		A1000000000000000000F401 /* CREDITS.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = Demo/CREDITS.md; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -103,6 +109,8 @@
 				A1000000000000000000F002 /* iOS */,
 				A1000000000000000000F203 /* Mac */,
 				A1000000000000000000F102 /* TV */,
+				A1000000000000000000F400 /* media */,
+				A1000000000000000000F401 /* CREDITS.md */,
 				A1000000000000000000F005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -215,6 +223,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1000000000000000000F403 /* CREDITS.md in Resources */,
+				A1000000000000000000F402 /* media in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -222,6 +232,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1000000000000000000F413 /* CREDITS.md in Resources */,
+				A1000000000000000000F412 /* media in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

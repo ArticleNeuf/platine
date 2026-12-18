@@ -234,7 +234,10 @@ struct QueueSection: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     ShelfTitle("À suivre")
-                    Text("Puis des disques tirés du bac").font(.caption).foregroundStyle(.white.opacity(0.5))
+                    if !upcoming.isEmpty {
+                        Text(upcoming.count == 1 ? "1 morceau" : "\(upcoming.count) morceaux")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 Button { player.shuffleUpcoming() } label: { Image(systemName: "shuffle") }
@@ -274,9 +277,9 @@ struct QueueSection: View {
                 }
                 if upcoming.isEmpty {
                     if player.refilling {
-                        ProgressView().frame(maxWidth: .infinity)
+                        ProgressView("Remplissage de la pile…").frame(maxWidth: .infinity)
                     } else {
-                        Text("La pile est vide.").font(.subheadline).foregroundStyle(.white.opacity(0.5))
+                        Text(endOfQueue).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
                 if player.canRetryRefill {
@@ -289,6 +292,14 @@ struct QueueSection: View {
             .onChange(of: upcoming.isEmpty, initial: true) { _, empty in
                 if empty { player.refillIfNeeded() }
             }
+        }
+    }
+
+    private var endOfQueue: String {
+        switch player.repeatMode {
+        case .off: "La lecture s’arrête après ce morceau."
+        case .all where player.canSkipForward: "La pile reprend au premier morceau."
+        case .one, .all: "Ce morceau se répète."
         }
     }
 

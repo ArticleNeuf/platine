@@ -24,9 +24,11 @@ struct MiniPlayerWindow: View {
             }
             HStack(spacing: 34) {
                 Button { player.previous() } label: { Image(systemName: "backward.fill") }.pointer()
+                    .accessibilityLabel("Précédent").disabled(player.current == nil)
                 PlayPauseButton(diameter: 44)
                     .font(.largeTitle)
                 Button { player.next() } label: { Image(systemName: "forward.fill") }.pointer()
+                    .accessibilityLabel("Suivant").disabled(!player.canSkipForward)
             }
             .font(.title2)
             .buttonStyle(.plain)

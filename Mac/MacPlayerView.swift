@@ -156,13 +156,16 @@ struct MacPlayerView: View {
             PlaybackTimeline()
             HStack {
                 Button { player.shuffleUpcoming() } label: { Image(systemName: "shuffle") }.help("Mélanger la pile").pointer()
+                    .accessibilityLabel("Mélanger la pile").disabled(player.upcoming.count < 2)
                 Spacer()
                 Button { player.previous() } label: { Image(systemName: "backward.fill").font(.title) }.pointer()
+                    .accessibilityLabel("Précédent").disabled(player.current == nil)
                 Spacer()
                 PlayPauseButton(diameter: 50)
                     .font(.system(size: 40))
                 Spacer()
                 Button { player.next() } label: { Image(systemName: "forward.fill").font(.title) }.pointer()
+                    .accessibilityLabel("Suivant").disabled(!player.canSkipForward)
                 Spacer()
                 Button {
                     player.cycleRepeat()
