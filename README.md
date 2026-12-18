@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ArticleNeuf">ArticleNeuf</a> &nbsp;·&nbsp; <strong>Alinéa 01</strong>
+  <br><sub><a href="https://github.com/ArticleNeuf/.github#readme">Manifeste</a> &nbsp;·&nbsp; <a href="LICENSE">AGPL v3</a></sub>
 </p>
 
 **Platine** puts your [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) collection on a virtual turntable. Pick an album and its artwork becomes the spinning label on a vinyl record. When synced lyrics are available, tap a line to hear it again.
@@ -55,6 +56,9 @@ Xcode tracks the source folders automatically. [Shared](Shared) contains the API
 
 Use a Coulisse revision that includes `rootPageHeader`, `NavigationAvatar.menu`, `ServerUnavailable`, `SavedProfileButton`, `CollectionPage` and `ProfilePage`. To work on both apps, clone [Projecteur](https://github.com/ArticleNeuf/projecteur) alongside Platine and Coulisse. Open `projecteur/Coulisse.xcworkspace` and rebuild to pick up changes to the shared package. From `projecteur`, run `python3 outils/verifier_coulisse.py --build` to check shared UI usage, run Coulisse tests on Mac Catalyst and build all six app variants.
 
-## Credits
+## License and credits
 
-The [demo music credits](Demo/CREDITS.md) ship with both targets. Service logos in Settings come from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) for the color versions and [Simple Icons](https://simpleicons.org) (CC0) for Last.fm and MusicBrainz. All trademarks belong to their respective owners.
+Platine is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`).
+
+The demo tracks and artwork retain their original licenses. Both targets include the
+[artist credits and license terms](Demo/CREDITS.md). Service logos in Settings come from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) for the color versions and [Simple Icons](https://simpleicons.org) (CC0) for Last.fm and MusicBrainz. All trademarks belong to their respective owners.
