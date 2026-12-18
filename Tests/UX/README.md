@@ -8,8 +8,10 @@ Les trois projets XCUITest pilotent l’app de démonstration déjà installée 
 
 | Dossier | Format essayé | Parcours |
 | --- | --- | --- |
-| uitests | iPhone SE (3e génération) | Première connexion, recherche avec accents omis dans la démo, liste de douze morceaux, fin de file et fermeture du lecteur |
-| padtests | iPad mini (A17 Pro) | Saisie puis rotation, ouverture d’un album et retour en portrait |
+| uitests | iPhone SE (3e génération), iPhone 17 | Première connexion, menu de compte, demandes, déconnexion hors ligne et saisie du serveur, recherche avec accents omis dans la démo, liste de douze morceaux, fin de file et fermeture du lecteur |
+| padtests | iPad mini (A17 Pro) | Menu de compte en portrait, saisie puis rotation, ouverture d’un album et retour en portrait |
 | tvtests | Apple TV 1080p | Accès démo à la télécommande, lancement d’un morceau, progression, pause et reprise |
 
 Le test Apple TV joue brièvement un MP3 de démonstration. La vérification porte sur les commandes et la progression visible du lecteur.
+
+Le parcours hors ligne utilise `-platineDemoOffline YES` en Debug pour faire échouer le chargement de l’accueil de démonstration, même en présence du cache. Il saisit une adresse sans envoyer les identifiants.

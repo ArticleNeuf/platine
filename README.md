@@ -15,7 +15,17 @@ suggestions, recherche et demandes d'albums, suivi des demandes et du Wanted.
   - `Mac/` : Mac Catalyst, même target `Platine` que `iOS/` ;
   - `TV/` : Apple TV, target `PlatineTV`.
 
+## Écouter ensemble
+
+Dans Réglages, activer « Écouter ensemble » et cocher les autres comptes du même serveur.
+Sur Apple TV, choisir « Ensemble » dans « Qui écoute ? » puis valider les profils.
+Chaque profil reçoit son historique et sa présence, avec les écoutes transmises à ses services
+selon ses réglages. Un ajout prend effet au prochain morceau et un retrait dès la désélection.
+Le groupe se dissout au changement de profil principal ou à la fermeture de l’app.
+
 Pour commencer sans serveur, choisir « Essayer la démo » sur l’écran de connexion.
+Pour tester l’écoute ensemble, ajouter le second profil sur le serveur `demo` avec
+l’identifiant `demo2` et un mot de passe de démonstration au choix. Le premier profil est `demo`.
 
 Les morceaux et les pochettes de la démo sont inclus dans les deux cibles depuis `Demo/media`.
 Exécuter `git lfs pull` avant de compiler pour pouvoir écouter hors ligne.
@@ -25,8 +35,9 @@ Les [crédits des artistes](Demo/CREDITS.md) accompagnent les fichiers dans l’
 ## Interface partagée
 
 Placer le dépôt [coulisse](https://github.com/cbrunie/coulisse) dans `../coulisse` avec une
-révision qui fournit `CollectionPage`. Xcode utilise le paquet local pour iOS, Mac Catalyst
-et tvOS. Le projet de cette app s’ouvre seul avec ce voisin. Pour travailler sur les deux apps,
+révision qui fournit `rootPageHeader`, `NavigationAvatar.menu`, `ServerUnavailable` et `SavedProfileButton`
+en plus de `CollectionPage` et `ProfilePage`. Xcode utilise le paquet local pour iOS, Mac Catalyst et tvOS.
+Le projet de cette app s’ouvre seul avec ce voisin. Pour travailler sur les deux apps,
 placer `projecteur`, `platine` et `coulisse` côte à côte et ouvrir
 `projecteur/Coulisse.xcworkspace`. Les changements du kit s’appliquent à la recompilation.
 

@@ -62,6 +62,7 @@ nonisolated struct AuthResponse: Decodable, Sendable {
 nonisolated struct User: Decodable, Sendable {
     let id: String
     let displayName: String
+    let avatarUrl: String?
     /// user, trusted ou admin.
     let role: String
 }

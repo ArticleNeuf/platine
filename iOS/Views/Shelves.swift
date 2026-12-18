@@ -3,7 +3,7 @@ import Synchronization
 
 extension View {
     /// Les pages qu'on peut ouvrir de partout : un album, un artiste, un mix.
-    /// `ownHeader` : une page principale qui dessine son en-tête (`PageTitle`) et règle sa barre elle-même.
+    /// `ownHeader` indique une page principale qui règle sa barre elle-même.
     func platineDestinations(ownHeader: Bool = false) -> some View {
         Group { if ownHeader { self } else { compactTitle() } }
             .navigationDestination(for: LocalAlbum.self) { AlbumView(album: $0) }

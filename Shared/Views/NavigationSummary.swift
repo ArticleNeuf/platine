@@ -15,11 +15,11 @@ final class NavigationSummary {
 
     private let revision: UUID
     private(set) var playlists: [PlaylistSummary] = []
-    private(set) var profile: Profile?
+    private var profile: Profile?
+    private(set) var avatar = NavigationAvatar()
     private(set) var unseen = 0
     private(set) var playlistVersion = 0
-    private(set) var avatarVersion = 0
-    private var profileVersion = 0
+    private var avatarVersion = 0
     private var seenVersion = 0
 
     private init(revision: UUID) { self.revision = revision }
@@ -34,15 +34,28 @@ final class NavigationSummary {
         playlists = rows
     }
 
-    func loadProfile(_ client: DroppedNeedle) async {
-        let version = profileVersion
-        guard let value = try? await client.profile(), !Task.isCancelled,
-              version == profileVersion, client.revision == revision, Session.shared.revision == revision else { return }
-        profile = value
+    var accountName: String {
+        let session = Session.shared
+        let name = profile?.displayName ?? session.user?.displayName ?? session.current?.name ?? "Profils"
+        return ([name] + session.companions.map(\.name)).joined(separator: " + ")
+    }
+
+    /// La réponse /me chargée à la connexion contient déjà la photo du profil.
+    var avatarPath: String? {
+        guard let path = profile?.avatarUrl ?? Session.shared.user?.avatarUrl, !path.isEmpty else { return nil }
+        let separator = path.contains("?") ? "&" : "?"
+        return avatarVersion == 0 ? path : "\(path)\(separator)v=\(avatarVersion)"
+    }
+
+    func loadAvatar(_ client: DroppedNeedle) async {
+        guard let path = avatarPath else { avatar = NavigationAvatar(); return }
+        guard let image = await Cover.load(path, client: client, pixels: 128),
+              !Task.isCancelled, path == avatarPath, client.revision == revision,
+              Session.shared.revision == revision else { return }
+        avatar = NavigationAvatar(image)
     }
 
     func profileChanged(_ value: Profile?, avatar: Bool = false) {
-        profileVersion += 1
         profile = value
         if avatar { avatarVersion += 1 }
     }
@@ -69,23 +82,44 @@ extension View {
     func loadsSidebar(_ summary: NavigationSummary, client: DroppedNeedle, enabled: Bool = true) -> some View {
         self
             .task(id: summary.playlistVersion) { if enabled { await summary.loadPlaylists(client) } }
-            .task { if enabled { await summary.loadProfile(client) } }
+            .task(id: summary.avatarPath) { await summary.loadAvatar(client) }
             .task { if enabled { await summary.loadUnseen(client) } }
     }
 }
+#endif
 
-struct SidebarAvatar: View {
-    let summary: NavigationSummary
-    let size: CGFloat
+/// Les comptes enregistrés peuvent avoir des photos privées sur des serveurs différents.
+struct AccountFace: View {
+    let account: Account
+    var side: CGFloat = 180
+    @Environment(Session.self) private var session
+    @State private var photo: UIImage?
 
     var body: some View {
-        if let avatar = summary.profile?.avatarUrl, !avatar.isEmpty {
-            let suffix = avatar.contains("?") ? "&" : "?"
-            let version = summary.avatarVersion
-            Cover(path: version == 0 ? avatar : "\(avatar)\(suffix)v=\(version)", size: size, radius: size / 2)
-        } else {
-            Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(Color.sage)
+        let current = account == session.current
+        let path = current ? NavigationSummary.shared.avatarPath : nil
+        Group {
+            if let photo {
+                Image(uiImage: photo).renderingMode(.original).resizable().scaledToFill()
+            } else {
+                ProfileInitials(name: account.name, side: side)
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(.circle)
+        .task(id: path) {
+            guard let client = session.client(for: account) else { return }
+            var source = path
+            if !current {
+                // Relire le profil de sa dernière connexion avant de solliciter le serveur.
+                var profile = await CachedLoad.$fromDisk.withValue(true) { try? await client.profile() }
+                if profile == nil { profile = try? await client.profile() }
+                source = profile?.avatarUrl
+            }
+            guard let source, !source.isEmpty else { photo = nil; return }
+            guard let image = await Cover.load(source, client: client, pixels: 384),
+                  !Task.isCancelled, client.cache.isValid else { return }
+            photo = image
         }
     }
 }
-#endif

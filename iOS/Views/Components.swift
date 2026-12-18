@@ -275,6 +275,7 @@ struct Loaded<Value, Content: View>: View {
     var reloadKey = 0
     /// Une page en rayons plutôt qu'en lignes : le squelette prend sa forme.
     var shelves = false
+    var logout: (@MainActor () -> Void)? = nil
     @ViewBuilder var content: (Value) -> Content
 
     @SwiftUI.State private var result: Result<Value, Error>?
@@ -298,11 +299,15 @@ struct Loaded<Value, Content: View>: View {
             case let .success(value):
                 content(value)
             case let .failure(error):
-                ContentUnavailableView(
-                    "Impossible de charger",
-                    systemImage: "wifi.exclamationmark",
-                    description: Text(error.localizedDescription)
-                )
+                if let logout {
+                    ServerUnavailable(error, retry: reload, logout: logout)
+                } else {
+                    ContentUnavailableView(
+                        "Impossible de charger",
+                        systemImage: "wifi.exclamationmark",
+                        description: Text(error.localizedDescription)
+                    )
+                }
             }
         }
         .task(id: reloadKey) { await reload() }

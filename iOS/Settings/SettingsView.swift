@@ -32,10 +32,9 @@ struct SettingsView: View {
         NavigationStack {
             SettingsPage {
                 header
-                SettingsCard("Qui écoute ?", footer: "Un compte, sa discothèque et ses écoutes.") { profiles }
+                ListeningProfiles(add: add)
                 SettingsCard("Comptes") { accountRows }
                 SettingsCard("Serveur", footer: "Celui des comptes que tu ajoutes ; chaque compte garde le sien.") { serverRow }
-                // ponytail: « Écouter ensemble » (comme « Regarder ensemble » de Projecteur) reste à décider.
 
                 myAccount
                 connectionsCard
@@ -158,31 +157,12 @@ struct SettingsView: View {
     /// Le serveur sans « https:// », sous le nom.
     private func host(_ account: Account) -> String { URL(string: account.server)?.host() ?? account.server }
 
-    /// Les comptes en médaillons, comme sur Apple TV : un clic passe sur ce compte.
-    private var profiles: some View {
-        ProfileStrip { side in
-            ForEach(session.accounts) { account in
-                Button { if account != session.current { use(account) } } label: {
-                    ProfileBubble(name: account.name, caption: host(account), current: account == session.current,
-                                  side: side)
-                }
-                // Pas de verre ici : la molette du Mac plante sur du verre interactif dans un défilé horizontal.
-                .buttonStyle(.plain).pointer()
-            }
-            Button { add() } label: {
-                ProfileBubble(name: "Ajouter", symbol: "plus", side: side)
-            }
-            .buttonStyle(.plain).pointer()
-            .accessibilityLabel("Ajouter un compte")
-        }
-    }
-
     /// Une ligne par compte, et son menu « ••• ».
     private var accountRows: some View {
         ForEach(Array(session.accounts.enumerated()), id: \.element.id) { index, account in
             AccountRow(account.name, subtitle: host(account), current: account == session.current ? "Compte en cours" : nil,
                        showsDivider: index < session.accounts.count - 1) { side in
-                ProfileInitials(name: account.name, side: side)
+                AccountFace(account: account, side: side)
             } actions: {
                 #if os(tvOS)
                 Button { chosen = account } label: { Image(systemName: "ellipsis") }

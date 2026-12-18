@@ -25,21 +25,13 @@ struct HomeView: View {
 
     var body: some View {
         NavigationStack {
-            Loaded(load: load, reloadKey: reloads, shelves: true) { home in
+            Loaded(load: load, reloadKey: reloads, shelves: true, logout: session.logoutToLogin) { home in
                 ScrollView {
                     // Paresseuse : les rayons du bas ne se construisent qu'en approchant.
                     LazyVStack(alignment: .leading, spacing: 32) {
-                        #if os(tvOS)
-                        // La barre latérale nomme la page ; le compte y est aussi.
-                        #elseif targetEnvironment(macCatalyst)
+                        #if targetEnvironment(macCatalyst)
                         // Tout en haut, comme le titre de Musique : on remonte sous la bande de la fenêtre.
                         Text(title).font(.display(30, relativeTo: .largeTitle)).padding(.horizontal).padding(.top, -34)
-                        #else
-                        // Le titre et ses boutons sur une ligne, juste sous l'heure.
-                        PageTitle(title) { headerButtons }
-                            .padding(.horizontal)
-                            .padding(.top, UIDevice.current.userInterfaceIdiom == .pad && !sidebarOpen ? 50 : 0)
-                            .padding(.bottom, -12)
                         #endif
                         if page == .home {
                             if !player.history.isEmpty {
@@ -135,15 +127,15 @@ struct HomeView: View {
                     .padding(.vertical)
                 }
             }
-                .defaultScrollAnchor(DebugScreen.anchor)
+            .defaultScrollAnchor(DebugScreen.anchor)
             .pageBackground()
             #if targetEnvironment(macCatalyst)
             // Sur Mac, le bonjour défile avec la page : une barre vide et transparente, comme Projecteur.
             // Page racine : pas de retour flottant ; les pages poussées gardent leur titre.
             .floatingBack(false)
             #elseif !os(tvOS)
-            .underEmptyBar()
-            .titleAfterHeader(title, after: 60, brand: page == .home ? .platine : nil)
+            .rootPageHeader(title, brand: page == .home ? .platine : nil,
+                            showsAction: page == .discover || !sidebarOpen) { headerButtons }
             #endif
             .platineDestinations(ownHeader: true)
             .navigationDestination(item: Binding(get: { PlayerNavigation.shared.target },
@@ -559,31 +551,29 @@ struct HomeView: View {
 
     private var title: String { page == .discover ? "Découvrir" : greeting }
 
+    #if !os(tvOS)
     /// Les demandes sur Découvrir ; le compte, les suivis et les téléchargements derrière l'avatar sur
     /// l'accueil. Quand la barre latérale est ouverte (iPad), ils y sont déjà.
     @ViewBuilder
     private var headerButtons: some View {
         if page == .discover {
-            NavigationLink(value: Route("requests") { RequestsView() }) { HeaderIcon("tray.and.arrow.down") }
-                .cardButton()
-                .accessibilityLabel("Demandes")
-        } else if !sidebarOpen {
-            Menu {
+            NavigationLink(value: Route("requests") { RequestsView() }) {
+                Label("Demandes", systemImage: "tray.and.arrow.down")
+            }
+        } else {
+            let summary = NavigationSummary.shared
+            let label = unseen > 0 ? "Compte et suivis, \(unseen) nouveautés" : "Compte, suivis et téléchargements"
+            summary.avatar.menu(label, account: summary.accountName, together: !session.companions.isEmpty, unread: unseen > 0) {
                 Button("Compte", systemImage: "person.crop.circle") { showsSettings = true }
                 NavigationLink(value: Route("following") { FollowingView() }) {
                     Label(unseen > 0 ? "Suivis · \(unseen) nouveautés" : "Suivis", systemImage: "heart")
                 }
                 NavigationLink(value: Route("downloads") { DownloadsView() }) { Label("Téléchargements", systemImage: "arrow.down.circle") }
-            } label: {
-                HeaderIcon("person.crop.circle")
-                    .overlay(alignment: .topTrailing) {
-                        if unseen > 0 { Circle().fill(Color.echoSecondary).frame(width: 9, height: 9).offset(x: -4, y: 4) }
-                    }
             }
-            .pointer()
-            .accessibilityLabel(unseen > 0 ? "Compte et suivis, \(unseen) nouveautés" : "Compte, suivis et téléchargements")
         }
     }
+
+    #endif
 
     private var greeting: String {
         switch Calendar.current.component(.hour, from: .now) {
@@ -605,6 +595,12 @@ struct HomeView: View {
     /// Seuls les disques locaux sont indispensables ; le reste dépend des
     /// services branchés (ListenBrainz, Last.fm, Ticketmaster) et peut manquer.
     private func load() async throws -> Content {
+        #if DEBUG
+        // Simuler une panne même si l’accueil de la démo est déjà en cache.
+        if Demo.isDemo(client.server), UserDefaults.standard.bool(forKey: "platineDemoOffline") {
+            throw URLError(.notConnectedToInternet)
+        }
+        #endif
         // Découvrir n'attend pas la discothèque, ni l'accueil les concerts.
         if page == .discover {
             async let feed = try? client.home()

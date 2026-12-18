@@ -46,7 +46,10 @@ struct LoginView: View {
                     Button("Annuler") { session.cancelAdding() }
                         .buttonStyle(.borderless).pointer()
                         .disabled(working)
-                } else if session.accounts.isEmpty {
+                } else if !session.accounts.isEmpty {
+                    SavedProfileButton(session.accounts, select: session.use)
+                        .disabled(working)
+                } else {
                     Button {
                         guard !working else { return }
                         session.server = "demo"

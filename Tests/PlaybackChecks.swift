@@ -7,6 +7,7 @@ enum PlaybackChecks {
         await preferences()
         try routes()
         try presence()
+        await sharedPresence()
         await lyrics()
         seek()
         refill()
@@ -108,6 +109,42 @@ enum PlaybackChecks {
         precondition(request.url?.absoluteString == "https://a.invalid/music/api/v3/now-playing")
         precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer A")
         precondition(!request.httpShouldHandleCookies && request.timeoutInterval <= 5)
+    }
+
+    private static func sharedPresence() async {
+        let presence = PlaybackPresence()
+        let lead = UUID(), guest = UUID()
+        var ended: [UUID] = []
+        let (updates, events) = AsyncStream<UUID>.makeStream()
+        var iterator = updates.makeAsyncIterator()
+        for profile in [lead, guest] {
+            presence.start(profile) { reported in
+                precondition(!reported)
+                events.yield(profile)
+                return true
+            } end: {
+                precondition(!Task.isCancelled)
+                ended.append(profile)
+            }
+        }
+        // Un changement de morceau ne doit pas créer une seconde boucle.
+        presence.start(lead) { _ in fatalError("Présence en double") } end: { fatalError() }
+        let first = await iterator.next()
+        let second = await iterator.next()
+        precondition(Set([first, second]) == [lead, guest])
+
+        // Un retour immédiat du profil doit attendre la fin de son ancienne présence.
+        presence.retain([lead])
+        presence.start(guest) { _ in
+            precondition(ended == [guest])
+            events.yield(guest)
+            return false
+        } end: { fatalError("Aucune présence annoncée") }
+        let returned = await iterator.next()
+        precondition(returned == guest)
+        await presence.retain([])?.value
+        precondition(ended == [guest, lead])
+        events.finish()
     }
 
     private static func lyrics() async {

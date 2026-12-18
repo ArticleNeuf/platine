@@ -16,6 +16,22 @@ final class PlatineUX: XCTestCase {
         XCTFail("La fenêtre de Platine n’a pas tourné. \(app.frame)")
     }
 
+    func testCompteEnPortrait() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "fr.cbrunie.platter")
+        app.launchArguments = ["-AppleLanguages", "(fr)", "-AppleLocale", "fr_FR",
+                               "-server", "https://demo.platine.invalid", "-platineDemo", "YES"]
+        app.launch()
+        rotate(app, landscape: false)
+        let avatar = app.buttons["accountMenu"]
+        XCTAssertTrue(avatar.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+        avatar.tap()
+        let account = app.buttons["Compte"]
+        XCTAssertTrue(account.waitForExistence(timeout: 5), app.debugDescription)
+        account.tap()
+        XCTAssertTrue(app.buttons["Ajouter un compte"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     func testRechercheConservee() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "fr.cbrunie.platter")

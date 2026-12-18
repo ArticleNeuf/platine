@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-/// Le mode démo, pour l'App Review : « demo » dans le champ Serveur, n'importe quel identifiant.
+/// Le mode démo, pour l'App Review. Saisir « demo » comme serveur et « demo2 » pour le second profil.
 /// Un faux DroppedNeedle répond depuis l'app (`DemoServer`, rien ne sort) ; les morceaux et les
 /// pochettes viennent du dossier de ressources Demo/media.
 // ponytail: une discothèque figée de trois albums ; demandes, concerts et suivis restent vides.
@@ -92,7 +92,8 @@ nonisolated final class DemoServer: URLProtocol {
         let query = Dictionary(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.map { ($0.name, $0.value ?? "") } ?? [],
                                uniquingKeysWith: { $1 })
         let path = url.path().split(separator: "/").map(String.init).dropFirst(2) // « api », « v3 »
-        let (status, object) = Self.respond(request.httpMethod ?? "GET", Array(path), query, Self.body(of: request))
+        let userID = request.value(forHTTPHeaderField: "Authorization") == "Bearer demo2" ? "demo2" : "demo"
+        let (status, object) = Self.respond(request.httpMethod ?? "GET", Array(path), query, Self.body(of: request), userID: userID)
         let data = object.map { try! JSONSerialization.data(withJSONObject: $0) } ?? Data()
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
                                                               headerFields: ["Content-Type": "application/json"])!,
@@ -115,17 +116,23 @@ nonisolated final class DemoServer: URLProtocol {
 
     // MARK: Routes
 
-    static func respond(_ method: String, _ path: [String], _ query: [String: String], _ body: [String: Any]) -> (Int, Any?) {
+    static func respond(_ method: String, _ path: [String], _ query: [String: String], _ body: [String: Any],
+                        userID: String = "demo") -> (Int, Any?) {
         let part = { (index: Int) in path.indices.contains(index) ? path[index] : "" }
         let text = query["q"] ?? ""
         func matches(_ value: String) -> Bool { text.isEmpty || value.localizedStandardContains(text) }
-        let me: [String: Any] = ["id": "demo", "display_name": "Démo", "role": "user", "username": "demo"]
+        func user(_ id: String) -> [String: String] {
+            var profile = ["id": id, "display_name": id == "demo2" ? "Démo 2" : "Démo", "role": "user", "username": id]
+            if id == "demo2" { profile["avatar_url"] = Demo.artwork(Demo.albums[0]) }
+            return profile
+        }
 
         switch (method, part(0), part(1), part(2), part(3)) {
         case ("POST", "auth", "login", "", ""):
-            return (200, ["token": "demo", "user": me])
+            let id = (body["username"] as? String)?.lowercased() == "demo2" ? "demo2" : "demo"
+            return (200, ["token": id, "user": user(id)])
         case ("GET", "me", "", "", ""):
-            return (200, me)
+            return (200, user(userID))
         case ("GET", "version", "", "", ""):
             return (200, ["version": "démo"])
 

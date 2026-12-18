@@ -11,7 +11,7 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    #if !targetEnvironment(macCatalyst)
+                    #if os(tvOS)
                     PageTitle("Discothèque") {
                         if session.isAdmin {
                             NavigationLink { LibraryControlsView() } label: { HeaderIcon("shield") }
@@ -53,9 +53,10 @@ struct LibraryView: View {
                     NavigationLink { LibraryControlsView() } label: { Label("Admin", systemImage: "shield") }.pointer()
                 }
             }
-            #else
-            .underEmptyBar()
-            .titleAfterHeader("Discothèque", after: 60)
+            #elseif !os(tvOS)
+            .rootPageHeader("Discothèque", showsAction: session.isAdmin) {
+                NavigationLink { LibraryControlsView() } label: { Label("Admin", systemImage: "shield") }
+            }
             #endif
             .platineDestinations(ownHeader: true)
             .task { recent = (try? await client.recentAlbums()) ?? [] }

@@ -112,9 +112,9 @@ struct MacRoot: View {
     private var footer: some View {
         SidebarFooter(following: Page.following, requests: .requests, downloads: .downloads,
                       admin: session.isAdmin ? .controls : nil, unseen: summary.unseen,
-                      account: summary.profile?.displayName ?? session.user?.displayName ?? "Compte", accountID: .account,
+                      account: summary.accountName, accountID: .account,
                       selected: page, select: { page = $0 }) {
-            SidebarAvatar(summary: summary, size: 26)
+            summary.avatar.button(side: 26, together: !session.companions.isEmpty)
         }
     }
 

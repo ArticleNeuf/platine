@@ -31,7 +31,8 @@ private struct TVRoot: View {
     @State private var session = Session.shared
     @State private var player = Player.shared
     @State private var tab = TVTab.debugStart ?? .home
-    private var unseen: Int { NavigationSummary.shared.unseen }
+    private var summary: NavigationSummary { NavigationSummary.shared }
+    private var unseen: Int { summary.unseen }
 
     var body: some View {
         Group {
@@ -39,7 +40,11 @@ private struct TVRoot: View {
                 // Rangé comme Projecteur : le compte en tête, les pages, la discothèque, puis le pied
                 // de la barre latérale de l'iPad et du Mac. Les pages sont celles de l'iPhone.
                 TabView(selection: $tab) {
-                    Tab(session.user?.displayName ?? "Profils", systemImage: "person.crop.circle", value: .account) { WhoIsListening { tab = .home }.debugFold() }
+                    Tab(value: TVTab.account) {
+                        ListeningProfiles(done: { tab = .home }).debugFold()
+                    } label: {
+                        summary.avatar.tabLabel(summary.accountName, together: !session.companions.isEmpty)
+                    }
                     Tab(value: TVTab.search, role: .search) { SearchView().debugFold() }
                     Tab("Accueil", systemImage: "house", value: .home) { home.debugFold() }
                     Tab("Découvrir", systemImage: "sparkles", value: .discover) { HomeView(page: .discover).debugFold() }
@@ -77,8 +82,9 @@ private struct TVRoot: View {
                     if let crate = try? await client.crate() { player.play(crate.items.map(\.track), using: client) }
                 }
                 #endif
+                .task(id: summary.avatarPath) { await summary.loadAvatar(client) }
                 .id(session.revision)
-                .task(id: session.revision) { await NavigationSummary.shared.loadUnseen(client) }
+                .task(id: session.revision) { await summary.loadUnseen(client) }
                 .task(id: session.revision) {
                     player.connect(client)
                     await session.refreshUser()
@@ -152,30 +158,6 @@ extension TVTab {
     }
 }
 
-/// Qui écoute ? Les comptes enregistrés en médaillons ; en choisir un ouvre son accueil. On en
-/// ajoute dans Réglages.
-private struct WhoIsListening: View {
-    @FocusState private var focused: String?
-    let done: () -> Void
-    @Environment(Session.self) private var session
-
-    var body: some View {
-        ProfilePicker("Qui écoute ?") {
-            ForEach(session.accounts) { account in
-                Button {
-                    if account != session.current { session.use(account) }
-                    done()
-                } label: {
-                    ProfileBubble(name: account.name, caption: account.host, current: account == session.current)
-                }
-                .buttonStyle(.bubble)
-                .focused($focused, equals: account.id)
-            }
-        }
-        .onAppear { focused = session.current?.id }
-    }
-}
-
 /// Les réglages de l'Apple TV, comme ceux de Projecteur : le serveur, puis les comptes. Le reste
 /// (écoute, scrobbling, administration) se règle sur l'iPhone ou le web.
 private struct TVSettings: View {
@@ -196,7 +178,9 @@ private struct TVSettings: View {
                 ProfileStrip { side in
                     ForEach(session.accounts) { account in
                         Button { chosen = account } label: {
-                            ProfileBubble(name: account.name, caption: account.host, current: account == session.current, side: side)
+                            ProfileBubble(name: account.name, caption: account.host, current: account == session.current, side: side) {
+                                AccountFace(account: account, side: side)
+                            }
                         }
                         .buttonStyle(.bubble)
                     }

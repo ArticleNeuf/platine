@@ -73,9 +73,8 @@ final class Player {
     func acceptsArrival(_ generation: UUID, anchor: Track) -> Bool {
         lifetime.accepts(generation) && queue.contains(anchor)
     }
-    @ObservationIgnored private var presence: Task<Void, Never>?
-    @ObservationIgnored private var endingPresence: Task<Void, Never>?
-    @ObservationIgnored private var reported = false
+    @ObservationIgnored private let presence = PlaybackPresence()
+    @ObservationIgnored private var listeners: [DroppedNeedle] = []
     /// Le début de l'écoute en cours et si elle est déjà envoyée au scrobbling.
     @ObservationIgnored private var listenStart = Date.now
     @ObservationIgnored private var scrobbled = false
@@ -144,8 +143,6 @@ final class Player {
 
     // MARK: Commandes
 
-    /// À la connexion : le client sert au bac, et la présence part vers le web
-    /// toutes les 5 s, comme le lecteur web.
     func connect(_ client: DroppedNeedle) {
         guard client.cache.isValid else { return }
         if self.client?.cache.revision != client.cache.revision {
@@ -153,16 +150,15 @@ final class Player {
             history = Self.savedHistory(using: client)
         }
         self.client = client
-        guard presence == nil else { return }
-        presence = Task { [weak self, endingPresence] in
-            // Une reconnexion rapide au même compte doit annoncer la nouvelle
-            // lecture après la fin de l'ancienne. La lecture audio n'attend pas.
-            await endingPresence?.value
-            while !Task.isCancelled {
-                await self?.reportPresence()
-                try? await Task.sleep(for: .seconds(5))
-            }
-        }
+    }
+
+    /// Quitter prend effet immédiatement. Les nouveaux profils entrent au début
+    /// de la prochaine piste pour ne pas leur attribuer une écoute déjà entamée.
+    func retainCompanions(_ companions: [DroppedNeedle]) {
+        guard let client else { return }
+        let retained = Set(([client] + companions).map(\.revision))
+        listeners.removeAll { !retained.contains($0.revision) }
+        presence.retain(retained)
     }
 
     #if DEBUG
@@ -351,16 +347,8 @@ final class Player {
         pendingSeek = PlaybackSeek()
         retryTask?.cancel()
         retryTask = nil
-        let reporting = presence
-        reporting?.cancel()
-        presence = nil
-        if reported, let client {
-            endingPresence = Task {
-                await reporting?.value
-                await client.endPlaybackSession()
-            }
-        }
-        reported = false
+        presence.retain([])
+        listeners = []
         player.removeAllItems()
         preloaded = nil
         queue = []
@@ -388,21 +376,9 @@ final class Player {
         startStream(of: track, using: client)
         error = nil
         elapsed = 0
-        listenStart = .now
-        scrobbled = false
-        #if DEBUG
-        if debugSeeded { scrobbled = true }
-        #endif
-        // Ce que la lecture automatique ajoute derrière l'album n'en fait pas partie.
-        let listen = RecentListen(track: track, source: sourceTracks.contains(track.id) ? source : nil)
-        history = Array(([listen] + history.filter { $0.id != listen.id }).prefix(20))
-        refillIfNeeded()
-        saveHistory(using: client)
-        if !scrobbled {
-            let listening = listenFor(track)
-            Task { try? await client.scrobbleNowPlaying(listening) }
-        }
         duration = track.duration ?? 0
+        beginListening(to: track, using: client)
+        refillIfNeeded()
         artwork = nil
         try? AVAudioSession.sharedInstance().setActive(true)
         resume()
@@ -508,6 +484,7 @@ final class Player {
                 observe(copy)
             }
             seek(to: 0)
+            if let track = current, let client { beginListening(to: track, using: client) }
             resume()
             preloadNext()
         case .all where index + 1 >= queue.count:
@@ -581,11 +558,11 @@ final class Player {
         #endif
         if let seconds = player.currentItem?.duration.seconds, seconds.isFinite { duration = seconds }
         // La règle de Last.fm et ListenBrainz : plus de 30 s, écoutées à moitié ou 4 min.
-        if !scrobbled, duration > 30, elapsed >= min(duration / 2, 240), let track = current, let client {
+        if !scrobbled, duration > 30, elapsed >= min(duration / 2, 240), let track = current {
             scrobbled = true
             var listen = listenFor(track)
             listen.timestamp = Int(listenStart.timeIntervalSince1970)
-            Task { try? await client.scrobble(listen) }
+            for listener in listeners { Task { try? await listener.scrobble(listen) } }
         }
     }
 
@@ -605,7 +582,7 @@ final class Player {
         history = [RecentListen(track: album, source: albumSource),
                    RecentListen(track: album, source: playlist),
                    RecentListen(track: album, source: nil)]
-        if let client { saveHistory(using: client) }
+        if let client { Self.saveHistory(history, using: client) }
     }
     #endif
 
@@ -613,7 +590,7 @@ final class Player {
         ProfilePreferences.shared.value(forKey: client.cache.preferenceKey("listens")) ?? []
     }
 
-    private func saveHistory(using client: DroppedNeedle) {
+    private static func saveHistory(_ history: [RecentListen], using client: DroppedNeedle) {
         ProfilePreferences.shared.save(history, forKey: client.cache.preferenceKey("listens")) { client.cache.isValid }
     }
 
@@ -630,22 +607,50 @@ final class Player {
         play(crate.items.map(\.track), using: client)
     }
 
+    private func beginListening(to track: Track, using client: DroppedNeedle) {
+        listenStart = .now
+        scrobbled = false
+        #if DEBUG
+        if debugSeeded { scrobbled = true }
+        #endif
+        let session = Session.shared
+        listeners = [client]
+        if session.revision == client.revision { listeners += session.companionClients }
+        let listening = listenFor(track)
+        for listener in listeners {
+            let primary = listener.revision == client.revision
+            // Une playlist ou une radio peut être privée. Seul l'album se partage tel quel.
+            let origin = primary || currentSource?.kind == .album ? currentSource : nil
+            let recent = RecentListen(track: track, source: origin)
+            let previous = primary ? history : Self.savedHistory(using: listener)
+            let latest = Array(([recent] + previous.filter { $0.id != recent.id }).prefix(20))
+            if primary { history = latest }
+            Self.saveHistory(latest, using: listener)
+
+            guard !scrobbled else { continue }
+            Task { try? await listener.scrobbleNowPlaying(listening) }
+            presence.start(listener.revision) { [weak self] reported in
+                await self?.reportPresence(using: listener, reported: reported) ?? reported
+            } end: {
+                await listener.endPlaybackSession()
+            }
+        }
+    }
+
     private func listenFor(_ track: Track) -> Listen {
         Listen(trackName: track.title, artistName: track.artist, albumName: track.album,
                durationMs: Int((track.duration ?? duration) * 1000), releaseGroupMbid: track.albumID)
     }
 
     /// Le web retire la session quand rien ne joue ; on fait pareil.
-    private func reportPresence() async {
-        guard let client else { return }
+    private func reportPresence(using client: DroppedNeedle, reported: Bool) async -> Bool {
         #if DEBUG
-        guard !debugSeeded else { return }
+        guard !debugSeeded else { return reported }
         #endif
         guard let track = current, error == nil else {
             guard reported, (try? await client.clearNowPlaying()) != nil,
-                  client.cache.isValid, !Task.isCancelled else { return }
-            reported = false
-            return
+                  client.cache.isValid, !Task.isCancelled else { return reported }
+            return false
         }
         let report = NowPlayingReport(
             trackName: track.title, artistName: track.artist, albumName: track.album,
@@ -654,8 +659,8 @@ final class Player {
         )
         // La requête a pu parvenir au serveur même en cas d'annulation
         // ou de perte de la réponse. L'arrêt doit alors retirer la présence.
-        reported = true
         try? await client.reportNowPlaying(report)
+        return true
     }
 
     /// Hors de l'acteur principal : MediaPlayer appelle ce bloc depuis n'importe quel fil.

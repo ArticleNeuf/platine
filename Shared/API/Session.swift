@@ -33,11 +33,39 @@ final class Session {
         didSet { Account.saved = accounts }
     }
 
+    /// Sélection de la séance, jamais enregistrée avec les comptes.
+    private(set) var companions: [Account] = []
+    @ObservationIgnored private var otherClients: [String: DroppedNeedle] = [:]
+
+    /// Les avatars et les écoutes utilisent le jeton et le cache de leur propre profil.
+    func client(for account: Account) -> DroppedNeedle? {
+        if account == current { return client }
+        guard accounts.contains(account) else { return nil }
+        if let existing = otherClients[account.id] { return existing }
+        guard let token = Keychain.load(account.id), let url = URL(string: account.server) else { return nil }
+        let other = DroppedNeedle(server: url, token: token, cache: ProfileCache(server: url, account: account.id))
+        otherClients[account.id] = other
+        return other
+    }
+
+    var companionClients: [DroppedNeedle] {
+        companions.compactMap { otherClients[$0.id] }
+    }
+
+    func setCompanions(_ selection: [Account]) {
+        guard let current else { return }
+        companions = current.companions(selection, among: accounts).filter { client(for: $0) != nil }
+        Player.shared.retainCompanions(companionClients)
+    }
+
     /// L'identité du client change même si l'on revient au profil initial après une bascule.
     private func activate(_ next: DroppedNeedle?, account: Account?, user: User? = nil) {
         // Même chemin pour un changement manuel, une réponse 401 et la dernière
         // déconnexion TV. Dans ce dernier cas, aucun nouveau lecteur ne se connectera.
         if client != nil, client?.revision != next?.revision { Player.shared.stop() }
+        companions = []
+        for other in otherClients.values { other.cache.invalidate() }
+        otherClients.removeAll()
         client?.cache.invalidate()
         ArtistDirectory.shared.reset()
         ListenCounts.clearMemory()
@@ -49,6 +77,8 @@ final class Session {
     }
 
     private func forget(_ account: Account) {
+        if companions.contains(account) { setCompanions(companions.filter { $0 != account }) }
+        otherClients.removeValue(forKey: account.id)?.cache.invalidate()
         Keychain.save(nil, for: account.id)
         accounts.removeAll { $0 == account }
         guard let url = URL(string: account.server) else { return }
@@ -188,12 +218,17 @@ final class Session {
 
     /// Oublie le compte en cours. Les autres comptes gardent leurs données locales.
     func logout() {
+        logoutToLogin()
+        if let next = accounts.first { use(next) }
+    }
+
+    /// Depuis l’erreur réseau, laisser modifier l’adresse même si un autre profil est enregistré.
+    func logoutToLogin() {
         let removed = current
         previous = nil
         Keychain.token = nil
         activate(nil, account: nil)
         if let removed { forget(removed) }
-        if let next = accounts.first { use(next) }
     }
 
 }
@@ -227,8 +262,16 @@ enum Keychain {
         }
     }
 
+    #if DEBUG && (targetEnvironment(macCatalyst) || targetEnvironment(simulator))
+    /// Sans droit au trousseau, les autres profils restent utilisables pour cette seule séance.
+    private static var temporaryAccounts: [String: String] = [:]
+    #endif
+
     /// Le jeton d'un compte enregistré.
     static func load(_ account: String) -> String? {
+        #if DEBUG && (targetEnvironment(macCatalyst) || targetEnvironment(simulator))
+        if let token = temporaryAccounts[account] { return token }
+        #endif
         var lookup = query
         lookup[kSecAttrAccount] = "droppedneedle-token-" + account
         lookup[kSecReturnData] = true
@@ -241,10 +284,17 @@ enum Keychain {
         var item = query
         item[kSecAttrAccount] = "droppedneedle-token-" + account
         SecItemDelete(item as CFDictionary)
+        #if DEBUG && (targetEnvironment(macCatalyst) || targetEnvironment(simulator))
+        temporaryAccounts[account] = nil
+        #endif
         guard let token else { return }
         item[kSecValueData] = Data(token.utf8)
         item[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(item as CFDictionary, nil)
+        if SecItemAdd(item as CFDictionary, nil) == errSecMissingEntitlement {
+            #if DEBUG && (targetEnvironment(macCatalyst) || targetEnvironment(simulator))
+            temporaryAccounts[account] = token
+            #endif
+        }
     }
 
     #if DEBUG && targetEnvironment(macCatalyst)
@@ -261,6 +311,9 @@ enum Keychain {
     }
 
     private static let file = URL.applicationSupportDirectory.appending(path: "Platine/token")
+    #elseif DEBUG && targetEnvironment(simulator)
+    // Un simulateur sans signature ne dispose pas non plus du trousseau.
+    private static var fallback: String?
     #else
     private static var fallback: String? { get { nil } set {} }
     #endif

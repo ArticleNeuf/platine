@@ -14,6 +14,78 @@ final class PlatineUX: XCTestCase {
         launch(["-server", "https://demo.platine.invalid", "-platineDemo", "YES"] + arguments)
     }
 
+    func testMenuAccueil() {
+        let app = demo(["-platineTab", "home"])
+        XCTAssertTrue(app.staticTexts["Dans le bac"].waitForExistence(timeout: 10), app.debugDescription)
+        let avatar = app.navigationBars.buttons["accountMenu"]
+        XCTAssertTrue(avatar.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        XCTAssertGreaterThanOrEqual(avatar.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(avatar.frame.height, 44)
+        avatar.tap()
+        let account = app.buttons["Compte"]
+        XCTAssertTrue(account.waitForExistence(timeout: 5), app.debugDescription)
+        account.tap()
+        XCTAssertTrue(app.buttons["OK"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["OK"].tap()
+        app.swipeUp()
+        XCTAssertTrue(avatar.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        avatar.tap()
+        app.buttons["Téléchargements"].tap()
+        XCTAssertTrue(app.staticTexts["Téléchargements"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testDemandesDepuisDecouvrir() {
+        let app = demo(["-platineTab", "discover"])
+        let requests = app.navigationBars.buttons["Demandes"]
+        XCTAssertTrue(requests.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+        requests.tap()
+        XCTAssertTrue(app.staticTexts["Demandes"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testDeconnexionHorsLigne() {
+        let app = demo(["-platineTab", "home", "-platineDemoOffline", "YES"])
+        XCTAssertTrue(app.buttons["Réessayer"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.navigationBars.buttons["accountMenu"].isHittable, app.debugDescription)
+        app.buttons["Réessayer"].tap()
+        disconnect(app)
+        let server = app.textFields["Adresse du serveur"]
+        server.tap()
+        server.typeText("https://musique.example")
+        XCTAssertEqual(server.value as? String, "https://musique.example")
+    }
+
+    func testDeconnexionConserveLesAutresProfils() {
+        let app = demo(["-platineTab", "home", "-platineDemoOffline", "YES"])
+        let avatar = app.navigationBars.buttons["accountMenu"]
+        XCTAssertTrue(avatar.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+        avatar.tap()
+        app.buttons["Compte"].tap()
+        app.buttons["Ajouter un compte"].tap()
+        let field = app.textFields["Identifiant"]
+        XCTAssertTrue(field.waitForExistence(timeout: 6), app.debugDescription)
+        field.tap()
+        field.typeText("demo2\n")
+        let password = app.secureTextFields.firstMatch
+        password.tap()
+        password.typeText("demo2\n")
+        XCTAssertTrue(avatar.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+        XCTAssertEqual(avatar.value as? String, "Démo 2")
+
+        disconnect(app)
+        app.buttons["Utiliser un compte enregistré"].tap()
+        app.buttons["Démo · demo.platine.invalid"].tap()
+        XCTAssertTrue(avatar.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+        XCTAssertEqual(avatar.value as? String, "Démo")
+    }
+
+    private func disconnect(_ app: XCUIApplication) {
+        app.buttons["Se déconnecter"].tap()
+        let confirm = app.sheets.buttons["Se déconnecter"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(app.textFields["Adresse du serveur"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     func test01ConnexionDemo() {
         let app = launch(["-server", "https://", "-platineTab", "home"])
         let start = app.buttons["Essayer la démo"]

@@ -23,6 +23,12 @@ enum ModelChecks {
         let accounts = Account.deduplicated(restored)
         precondition(accounts.map(\.name) == ["Anne", "Simon", "Ann"])
         precondition(accounts.map(\.id) == [original.id, user.id, server.id])
+        let removed = Account(server: original.server, userID: "c", name: "Zoé")
+        let selection = [original, user, updated, user, server, removed]
+        precondition(updated.companions(selection, among: accounts) == [user])
+        precondition(user.companions(selection, among: accounts).map(\.name) == ["Anne"])
+        precondition(server.companions(selection, among: accounts).isEmpty)
+        precondition(updated.companions([], among: accounts).isEmpty)
     }
 
     private static func discography() {
@@ -49,6 +55,10 @@ enum ModelChecks {
             do { return try decoder.decode(T.self, from: Data(json.utf8)) }
             catch { fatalError("Décodage de \(T.self) impossible. \(error)") }
         }
+        let user = decode(User.self, #"{"id":"a","display_name":"Anne","role":"user","avatar_url":"/avatars/a.jpg"}"#)
+        precondition(user?.avatarUrl == "/avatars/a.jpg")
+        let withoutPhoto = decode(User.self, #"{"id":"b","display_name":"Simon","role":"user"}"#)
+        precondition(withoutPhoto?.avatarUrl == nil)
         let album = decode(LocalAlbumPage.self, """
         {"items":[{"id":"loc-1","title":"Vol. 1","artist_name":"The Plot in You","artist_id":"a","artist_mbid":"m-1",
         "release_group_mbid":"rg-1","track_count":1,"format":"flac","cover_available":true,"total_size_bytes":10,

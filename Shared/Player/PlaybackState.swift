@@ -9,8 +9,42 @@ nonisolated struct LyricsRequest: Hashable {
     }
 }
 
-nonisolated enum PlaybackPresence {
-    static func endRequest(server: URL, headers: [String: String]) throws -> URLRequest {
+/// Une boucle par profil. Une réponse lente n'empêche pas les autres profils de
+/// signaler leur position. Une reconnexion attend le retrait de l'ancienne présence.
+@MainActor
+final class PlaybackPresence {
+    private var active: [UUID: Task<Void, Never>] = [:]
+    private var ending: Task<Void, Never>?
+
+    func start(_ profile: UUID, update: @escaping @MainActor (Bool) async -> Bool,
+               end: @escaping @MainActor () async -> Void) {
+        guard active[profile] == nil else { return }
+        active[profile] = Task { [ending] in
+            await ending?.value
+            var reported = false
+            while !Task.isCancelled {
+                reported = await update(reported)
+                try? await Task.sleep(for: .seconds(5))
+            }
+            // La requête de retrait doit partir depuis une tâche non annulée.
+            if reported { await Task { await end() }.value }
+        }
+    }
+
+    @discardableResult
+    func retain(_ profiles: Set<UUID>) -> Task<Void, Never>? {
+        let removed = active.keys.filter { !profiles.contains($0) }
+        guard !removed.isEmpty else { return ending }
+        let tasks = removed.compactMap { active.removeValue(forKey: $0) }
+        for task in tasks { task.cancel() }
+        ending = Task { [ending] in
+            await ending?.value
+            for task in tasks { await task.value }
+        }
+        return ending
+    }
+
+    nonisolated static func endRequest(server: URL, headers: [String: String]) throws -> URLRequest {
         let url = try LibraryPath.url(server: server, path: "/now-playing")
         var request = URLRequest(url: url, timeoutInterval: 4)
         request.httpMethod = "DELETE"
