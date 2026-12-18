@@ -17,21 +17,15 @@ struct MiniPlayerWindow: View {
         let track = player.current
         VStack(spacing: 14) {
             Turntable(cover: track?.cover, isPlaying: player.isPlaying)
-                .frame(width: 240, height: 240)
+                .frame(width: 226, height: 226)
             VStack(spacing: 2) {
                 Text(track?.title ?? "Platine à l'arrêt").font(.headline).oneLine()
                 Text(track?.artist ?? " ").font(.subheadline).foregroundStyle(.secondary).oneLine()
             }
             HStack(spacing: 34) {
                 Button { player.previous() } label: { Image(systemName: "backward.fill") }.pointer()
-                Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.largeTitle)
-                        .foregroundStyle(.white)
-                        .frame(width: 40)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .pointer()
+                PlayPauseButton(diameter: 44)
+                    .font(.largeTitle)
                 Button { player.next() } label: { Image(systemName: "forward.fill") }.pointer()
             }
             .font(.title2)
@@ -40,13 +34,7 @@ struct MiniPlayerWindow: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(.white)
-        .background {
-            ZStack {
-                Color.base100
-                Cover(path: track?.cover, size: nil, radius: 0).scaleEffect(2).blur(radius: 60).opacity(0.4)
-            }
-            .ignoresSafeArea()
-        }
+        .background { PlayerBackdrop(cover: track?.cover) }
         .background(SceneConfigurator { scene in
             scene.titlebar?.titleVisibility = .hidden
             scene.sizeRestrictions?.minimumSize = CGSize(width: 300, height: 400)

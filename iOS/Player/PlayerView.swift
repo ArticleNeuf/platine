@@ -11,17 +11,18 @@ struct PlayerView: View {
     @State private var showsQueue = false
     @State private var showsLyrics = false
     @State private var position = ScrollPosition(edge: .top)
-    /// La position sous le doigt pendant qu'on fait glisser la barre.
-    @State private var scrubbing: Double?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { screen in
             // Le contenu défile jusque sous la barre d'accueil : la page en couvre
             // aussi la hauteur, sinon le haut de la pile dépasse en bas de l'écran.
             let bottom = screen.safeAreaInsets.bottom
+            let pageHeight = screen.size.height + bottom
             ScrollView {
                 VStack(spacing: 0) {
-                    if screen.size.width > screen.size.height {
+                    if screen.size.width > screen.size.height, screen.size.width >= 680 {
                         // iPad à l'horizontale, comme sur Mac : la grande platine déborde à gauche,
                         // son bras reste dans sa moitié, les commandes tiennent à droite.
                         let left = screen.size.width * 0.55
@@ -32,44 +33,33 @@ struct PlayerView: View {
                             }
                             .frame(width: left)
                             controls
+                                .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: 380)
                                 .frame(maxWidth: .infinity)
                                 .padding(.horizontal, 20)
                         }
-                        .frame(height: screen.size.height + bottom)
-                    } else if UIDevice.current.userInterfaceIdiom == .pad {
-                        // iPad debout : un disque plus petit, et les commandes à mi-chemin entre
-                        // lui et le bas de l'écran.
-                        VStack(spacing: 0) {
-                            artwork { size in
-                                let side = size.width * 1.15
-                                return (side, CGPoint(x: size.width / 2, y: size.height - side / 2))
-                            }
-                            .frame(height: screen.size.height * 0.52)
-                            // Les commandes au milieu de l'espace entre le disque et le bas de l'écran.
-                            Spacer(minLength: 24)
-                            controls
-                                .frame(maxWidth: 560)
-                                .padding(.horizontal, 28)
-                            Spacer(minLength: 24)
-                        }
-                        .frame(height: screen.size.height + bottom)
+                        .frame(minHeight: pageHeight, idealHeight: pageHeight)
                     } else {
+                        let wide = screen.size.width > 560 && pageHeight > 960
                         VStack(spacing: 0) {
                             artwork { size in
-                                // Le disque déborde à gauche, à droite et en haut ; on garde son bord
-                                // bas. Le pivot du bras tombe hors de l'écran : seule la cellule entre.
-                                let side = size.width * 1.5
+                                // Conserver l’étiquette entière sous la poignée, même si les
+                                // commandes prennent plus de place (petit écran, grand texte).
+                                let side = min(size.width * 1.36, size.height * 1.30)
                                 return (side, CGPoint(x: size.width / 2, y: size.height - side / 2))
                             }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(minHeight: 200, maxHeight: .infinity)
+                            .frame(height: wide ? pageHeight * 0.58 : nil)
                             .padding(.bottom, 28)
+                            if wide { Spacer(minLength: 0) }
                             controls
-                                .frame(maxWidth: 560)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: 520)
                                 .padding(.horizontal, 28)
                                 .padding(.bottom, 16 + bottom)
+                            if wide { Spacer(minLength: 0) }
                         }
-                        .frame(height: screen.size.height + bottom)
+                        .frame(minHeight: pageHeight, idealHeight: pageHeight)
                     }
 
                     QueueSection()
@@ -87,6 +77,14 @@ struct PlayerView: View {
             } action: { _, past in
                 showsQueue = past
             }
+            .overlay(alignment: .top) {
+                // Le bras chromé peut passer sous les icônes de la barre d'état.
+                LinearGradient(colors: [.black.opacity(0.65), .black.opacity(0.45), .clear],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: screen.safeAreaInsets.top + 8)
+                    .offset(y: -screen.safeAreaInsets.top)
+                    .allowsHitTesting(false)
+            }
         }
         .overlay(alignment: .top) {
             Capsule()
@@ -100,7 +98,11 @@ struct PlayerView: View {
                 .accessibilityAddTraits(.isButton)
         }
         .foregroundStyle(.white)
-        .background { Backdrop(cover: player.current?.cover) }
+        .background {
+            PlayerBackdrop(cover: player.current?.cover, artworkOpacity: 0.45)
+            LinearGradient(colors: [.clear, .base100.opacity(0.8)], startPoint: .center, endPoint: .bottom)
+                .ignoresSafeArea()
+        }
     }
 
     /// Referme le lecteur et ouvre la page derrière lui.
@@ -111,7 +113,7 @@ struct PlayerView: View {
     }
 
     private func scroll(toQueue: Bool) {
-        withAnimation(.spring(duration: 0.5)) {
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.5)) {
             if toQueue { position.scrollTo(id: "queue", anchor: .top) } else { position.scrollTo(edge: .top) }
         }
     }
@@ -135,12 +137,12 @@ struct PlayerView: View {
                 .allowsHitTesting(false)
                 .transition(.opacity)
             } else {
-                Cover(path: player.current?.cover, size: nil, radius: 12)
-                    .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
-                    .scaleEffect(player.isPlaying ? 1 : 0.82)
+                PlayerCover(cover: player.current?.cover)
+                    .scaleEffect(player.isPlaying || reduceMotion ? 1 : 0.9)
                     .animation(.spring(duration: 0.5, bounce: 0.3), value: player.isPlaying)
                     .padding(.horizontal, 28)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.top, 36)
+                    .frame(maxHeight: .infinity)
                     .transition(.opacity)
             }
         }
@@ -152,29 +154,41 @@ struct PlayerView: View {
 
     private var controls: some View {
         let track = player.current
-        let position = scrubbing ?? player.elapsed
         return VStack(spacing: 20) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(spacing: 12) {
+                if let track, let cover = track.cover, turntable || showsLyrics, !typeSize.isAccessibilitySize {
+                    Button { open(track.albumRoute) } label: {
+                        Cover(path: cover, size: 54, radius: 8)
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.2)))
+                    }
+                    .disabled(track.albumRoute == nil)
+                    .accessibilityLabel("Album " + track.album)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track?.title ?? "Platine à l'arrêt")
-                        .font(.display(22, relativeTo: .title2))
+                        .font(.display(24, relativeTo: .title2))
+                        .foregroundStyle(.white)
                         .oneLine()
-                    Button { open(track?.artistRoute) } label: {
-                        Text(track?.artist ?? " ")
-                            .font(.title3)
-                            .foregroundStyle(.white.opacity(0.6))
-                            .oneLine()
+                    if let track {
+                        Button { open(track.artistRoute) } label: {
+                            Text(track.artist).oneLine()
+                        }
+                        .disabled(track.artistRoute == nil)
+                    } else {
+                        Text("Choisis un disque dans le bac").oneLine()
                     }
-                    .disabled(track?.artistRoute == nil)
                 }
-                Spacer(minLength: 0)
+                .foregroundStyle(.white.opacity(0.76))
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Menu {
                     PlaybackMenuActions(open: open)
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 34, height: 34)
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 36, height: 36)
                         .glassEffect(.regular, in: .circle)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.circle)
                 }
                 .accessibilityLabel("Plus")
             }
@@ -187,47 +201,32 @@ struct PlayerView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            VStack(spacing: 6) {
-                Scrubber(elapsed: player.elapsed, duration: player.duration, scrubbing: $scrubbing) {
-                    player.seek(to: $0)
-                }
-                HStack {
-                    Text(clock(position)).frame(width: 60, alignment: .leading)
-                    Spacer()
-                    if let format = track?.format, !format.isEmpty {
-                        Label(format.uppercased(), systemImage: "waveform").font(.caption2.weight(.semibold))
-                    }
-                    Spacer()
-                    Text("-" + clock(max(player.duration - position, 0))).frame(width: 60, alignment: .trailing)
-                }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.white.opacity(0.5))
-            }
+            PlaybackTimeline()
 
             HStack {
                 Spacer()
-                Button { player.previous() } label: { Image(systemName: "backward.fill").font(.system(size: 34)) }
-                    .accessibilityLabel("Précédent")
-                    .disabled(track == nil)
-                Spacer()
-                Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 52))
-                        .foregroundStyle(.white)
-                        .frame(width: 70, height: 70)
-                        .contentTransition(.symbolEffect(.replace))
+                Button { player.previous() } label: {
+                    Image(systemName: "backward.fill").frame(width: 52, height: 52)
                 }
-                .accessibilityLabel(player.isPlaying ? "Pause" : "Lecture")
+                .accessibilityLabel("Précédent")
+                .disabled(track == nil)
                 Spacer()
-                Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 34)) }
-                    .accessibilityLabel("Suivant")
-                    .disabled(track == nil)
+                PlayPauseButton(diameter: 70)
+                    .font(.system(size: 52))
+                Spacer()
+                Button { player.next() } label: {
+                    Image(systemName: "forward.fill").frame(width: 52, height: 52)
+                }
+                .accessibilityLabel("Suivant")
+                .disabled(track == nil)
                 Spacer()
             }
+            .font(.system(size: 34))
 
             VolumeBar()
                 .font(.caption)
-            .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.white.opacity(0.72))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
 
             HStack {
                 Button {
@@ -237,6 +236,7 @@ struct PlayerView: View {
                     toggle(on: showsLyrics && !showsQueue) { Image(systemName: "quote.bubble").font(.title3) }
                 }
                 .accessibilityLabel("Paroles")
+                .disabled(track == nil)
                 Spacer()
                 Button {
                     if showsLyrics { showsLyrics = false } else { turntable.toggle() }
@@ -244,43 +244,29 @@ struct PlayerView: View {
                 } label: {
                     toggle(on: turntable && !showsLyrics && !showsQueue) { VinylGlyph() }
                 }
-                    .accessibilityLabel("Platine")
-                    .accessibilityValue(turntable ? "Activée" : "Désactivée")
+                .accessibilityLabel("Platine")
+                .accessibilityValue(turntable && !showsLyrics ? "Activée" : "Désactivée")
                 Spacer()
-                RoutePicker().frame(width: 40, height: 40)
+                RoutePicker().frame(width: 44, height: 44)
                     .accessibilityLabel("AirPlay")
                 Spacer()
                 Button { scroll(toQueue: !showsQueue) } label: {
                     toggle(on: showsQueue) { Image(systemName: "list.bullet").font(.title3) }
                 }
-                    .accessibilityLabel("À suivre")
+                .accessibilityLabel("À suivre")
             }
             .padding(.horizontal, 20)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
         .buttonStyle(.plain)
     }
 
     private func toggle(on: Bool, @ViewBuilder icon: () -> some View) -> some View {
         icon()
-            .frame(width: 40, height: 40)
+            .frame(width: 44, height: 44)
             .foregroundStyle(on ? Color.brandContent : .white.opacity(0.76))
             .background(on ? Color.echoButton : .clear, in: .circle)
-    }
-}
-
-/// Le fond vert-noir du web, teinté par la pochette floutée.
-private struct Backdrop: View {
-    let cover: String?
-
-    var body: some View {
-        ZStack {
-            Color.base100
-            Cover(path: cover, size: nil, radius: 0)
-                .scaleEffect(2.5)
-                .blur(radius: 60)
-                .opacity(0.45)
-            LinearGradient(colors: [.clear, .base100.opacity(0.8)], startPoint: .center, endPoint: .bottom)
-        }
-        .ignoresSafeArea()
+            .contentShape(.circle)
+            .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

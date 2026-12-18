@@ -10,7 +10,6 @@ struct MacPlayerView: View {
     @Environment(\.openWindow) private var openWindow
     /// Paroles ou pile sous les commandes ; rien par défaut, comme la platine seule.
     @State private var panel: Panel?
-    @State private var scrubbing: Double?
     /// Partagé avec l'iPhone : la platine ou la pochette.
     @AppStorage("turntable") private var turntable = true
 
@@ -34,9 +33,9 @@ struct MacPlayerView: View {
                             .position(x: left - side / 2 - 20, y: geometry.size.height / 2)
                     } else {
                         // La pochette seule, centrée dans sa colonne, comme sur l'iPhone.
-                        let cover = min(left - 120, geometry.size.height - 200)
-                        Cover(path: player.current?.cover, size: cover, radius: 12)
-                            .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
+                        let cover = max(0, min(left - 120, geometry.size.height - 160))
+                        PlayerCover(cover: player.current?.cover)
+                            .frame(width: cover, height: cover)
                             .position(x: left / 2 + 20, y: geometry.size.height / 2)
                     }
                 }
@@ -116,26 +115,16 @@ struct MacPlayerView: View {
         }
         // En dernier : les boutons des capsules aussi restent nus, sans le cadre gris du Mac.
         .buttonStyle(.plain)
-        .background {
-            ZStack {
-                Color.base100
-                Cover(path: player.current?.cover, size: nil, radius: 0)
-                    .scaleEffect(2)
-                    .blur(radius: 80)
-                    .opacity(0.4)
-            }
-            .ignoresSafeArea()
-        }
+        .background { PlayerBackdrop(cover: player.current?.cover) }
     }
 
     /// Le titre, la progression et les cinq commandes sous la platine.
     private var details: some View {
         let track = player.current
-        let position = scrubbing ?? player.elapsed
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(track?.title ?? "Platine à l'arrêt").font(.display(22, relativeTo: .title2)).oneLine()
+                    Text(track?.title ?? "Platine à l'arrêt").font(.display(26, relativeTo: .title2)).oneLine()
                     Spacer(minLength: 0)
                     Menu {
                         PlaybackMenuActions(open: open)
@@ -157,36 +146,21 @@ struct MacPlayerView: View {
                         Text("— \(track.album)")
                     }
                 }
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.white.opacity(0.76))
                 .oneLine()
             }
             if let error = player.error {
                 Label("Le disque saute : \(error)", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.yellow).lineLimit(2)
             }
-            VStack(spacing: 4) {
-                Scrubber(elapsed: player.elapsed, duration: player.duration, scrubbing: $scrubbing) { player.seek(to: $0) }
-                HStack {
-                    Text(clock(position))
-                    Spacer()
-                    Text("-" + clock(max(player.duration - position, 0)))
-                }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.white.opacity(0.5))
-            }
+            PlaybackTimeline()
             HStack {
                 Button { player.shuffleUpcoming() } label: { Image(systemName: "shuffle") }.help("Mélanger la pile").pointer()
                 Spacer()
                 Button { player.previous() } label: { Image(systemName: "backward.fill").font(.title) }.pointer()
                 Spacer()
-                Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 40))
-                        .foregroundStyle(.white)
-                        .frame(width: 50)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .pointer()
+                PlayPauseButton(diameter: 50)
+                    .font(.system(size: 40))
                 Spacer()
                 Button { player.next() } label: { Image(systemName: "forward.fill").font(.title) }.pointer()
                 Spacer()

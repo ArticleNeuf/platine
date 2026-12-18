@@ -1,155 +1,191 @@
 import SwiftUI
 
-/// La platine de la Listening Room : un vinyle à sillons sous du Liquid Glass,
-/// la pochette en étiquette, et un bras qui se pose quand la musique joue.
+/// La lumière reste fixe sur les sillons circulaires. Seule l'étiquette a besoin
+/// d'être redessinée pendant la rotation.
 struct Turntable: View {
     let cover: String?
     let isPlaying: Bool
-    /// Sans bras, pour un disque seul en décor.
     var showsArm = true
-    /// Le verre par-dessus le disque. Sans lui sur Apple TV dans le carrousel : recalculé à chaque
-    /// trame sur un disque qui tourne, il faisait saccader les animations autour.
-    var glass = true
 
-    /// Un tour en 4,2 s, comme `.vinyl-spin` sur le web.
-    private static let secondsPerTurn = 4.2
-
-    /// Le temps déjà tourné avant la dernière mise en route : le disque
-    /// s'arrête là où il est, et repart de là.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var spun: TimeInterval = 0
     @State private var since: Date?
-    /// « Réduire les animations » : le disque reste immobile, seul le bras dit si ça joue.
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geometry in
             let side = min(geometry.size.width, geometry.size.height)
             ZStack {
-                TimelineView(.animation(paused: !isPlaying || reduceMotion)) { context in
-                    let turned = reduceMotion ? spun : spun + (since.map { context.date.timeIntervalSince($0) } ?? 0)
-                    record(side)
-                        .rotationEffect(.degrees(turned / Self.secondsPerTurn * 360))
-                }
-                // Le verre reste fixe : seuls les sillons et l'étiquette tournent dessous.
-                .modifier(Glass(on: glass))
-
-                // Le reflet fixe effleure les sillons sans teinter la pochette.
-                Circle()
-                    .strokeBorder(LinearGradient(colors: [Color.echoSecondary.opacity(0.24), .clear,
-                                                           Color.brand.opacity(0.15)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing),
-                                  lineWidth: side * 0.33)
-                    .allowsHitTesting(false)
-
-                if showsArm { tonearm(side) }
+                VinylSurface()
+                label(side)
+                if showsArm { Tonearm(side: side, playing: isPlaying) }
             }
             .frame(width: side, height: side)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .aspectRatio(1, contentMode: .fit)
-        .onChange(of: isPlaying, initial: true) { _, playing in
-            if playing {
-                since = .now
-            } else {
-                spun += since.map { Date.now.timeIntervalSince($0) } ?? 0
-                since = nil
-            }
+        .accessibilityHidden(true)
+        .onChange(of: isPlaying && !reduceMotion, initial: true) { _, spinning in
+            // Le disque repart à l'angle où il s'est arrêté.
+            if let since { spun += Date.now.timeIntervalSince(since) }
+            since = spinning ? .now : nil
         }
     }
 
-    private func record(_ side: CGFloat) -> some View {
-        ZStack {
-            // Un vinyle fumé : assez transparent pour que le verre laisse passer le fond.
-            Circle()
-                .fill(EllipticalGradient(colors: [Color.base300.opacity(0.78), Color.base100.opacity(0.9)],
-                                         endRadiusFraction: 0.48))
-
-            Canvas { context, size in
-                let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                for radius in stride(from: size.width * 0.17, to: size.width * 0.49, by: 2) {
-                    let ring = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
-                                                      width: radius * 2, height: radius * 2))
-                    context.stroke(ring, with: .color(.white.opacity(0.05)), lineWidth: 0.5)
+    private func label(_ side: CGFloat) -> some View {
+        let diameter = side * 0.35
+        return ZStack {
+            Circle().fill(.black)
+                .frame(width: diameter + 3)
+            TimelineView(.animation(paused: since == nil)) { context in
+                let seconds = spun + (since.map { context.date.timeIntervalSince($0) } ?? 0)
+                Group {
+                    if let cover {
+                        Cover(path: cover, size: diameter, radius: 0)
+                    } else {
+                        // L’étiquette du disque de l’icône quand la pochette manque.
+                        Circle()
+                            .fill(Color.echoGradient)
+                            .overlay(Circle().strokeBorder(Color.brandContent.opacity(0.25), lineWidth: 1.5).padding(diameter * 0.18))
+                            .overlay(Circle().fill(.white.opacity(0.22)).scaleEffect(0.43))
+                    }
                 }
-            }
-
-            ForEach([0.09, 0.18, 0.27], id: \.self) { inset in
-                Circle()
-                    .strokeBorder(.white.opacity(0.07), lineWidth: 1)
-                    .padding(side * inset)
-            }
-
-            Group {
-                if let cover {
-                    Cover(path: cover, size: side * 0.33, radius: 0)
-                } else {
-                    // L’étiquette du disque de l’icône, sans modifier les pochettes.
-                    Circle()
-                        .fill(Color.echoGradient)
-                        .overlay(Circle().strokeBorder(Color.brandContent.opacity(0.25), lineWidth: 1.5).padding(side * 0.06))
-                        .overlay(Circle().fill(.white.opacity(0.22)).scaleEffect(0.43))
-                        .frame(width: side * 0.33, height: side * 0.33)
-                }
-            }
                 .clipShape(.circle)
-                .overlay(Circle().strokeBorder(.white.opacity(0.25), lineWidth: 1))
-                .shadow(color: .black.opacity(0.6), radius: 4, y: 2)
-
+                .rotationEffect(.degrees(seconds / 4.2 * 360))
+            }
+            .frame(width: diameter, height: diameter)
+            .overlay(Circle().strokeBorder(.white.opacity(0.15), lineWidth: 1))
+            // L'axe métallique reste fixe pendant que l'étiquette tourne.
             Circle()
-                .fill(Color.brandContent)
-                .overlay(Circle().strokeBorder(.white.opacity(0.3), lineWidth: 1))
-                .frame(width: side * 0.03)
+                .fill(LinearGradient(colors: [.white, .gray, Color(white: 0.18)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(Circle().strokeBorder(.black.opacity(0.65), lineWidth: 0.8))
+                .frame(width: side * 0.024)
+                .shadow(color: .black.opacity(0.8), radius: 1, y: 1)
+        }
+    }
+}
+
+/// Le même pressage sur la platine et dans les pochettes de la file TV.
+struct VinylSurface: View {
+    // Deux éventails de lumière, avec un reflet plus fin sur le côté éclairé.
+    private static let highlights = AngularGradient(stops: [
+        .init(color: .clear, location: 0),
+        .init(color: .white.opacity(0.035), location: 0.055),
+        .init(color: .white.opacity(0.15), location: 0.093),
+        .init(color: .white.opacity(0.09), location: 0.108),
+        .init(color: .white.opacity(0.12), location: 0.12),
+        .init(color: .clear, location: 0.195),
+        .init(color: .clear, location: 0.47),
+        .init(color: .white.opacity(0.04), location: 0.54),
+        .init(color: .white.opacity(0.17), location: 0.585),
+        .init(color: .white.opacity(0.23), location: 0.598),
+        .init(color: .white.opacity(0.1), location: 0.613),
+        .init(color: .white.opacity(0.14), location: 0.625),
+        .init(color: .white.opacity(0.035), location: 0.665),
+        .init(color: .clear, location: 0.745),
+        .init(color: .clear, location: 1)
+    ], center: .center)
+
+    var body: some View {
+        Circle()
+            .fill(Color(white: 0.045))
+            .overlay(Circle().fill(Self.highlights))
+            .overlay {
+                Canvas { context, size in
+                    let side = size.width
+                    let bounds = CGRect(origin: .zero, size: size)
+                    func ring(_ inset: CGFloat, _ color: Color, _ width: CGFloat) {
+                        let path = Path(ellipseIn: bounds.insetBy(dx: inset, dy: inset))
+                        context.stroke(path, with: .color(color), lineWidth: width)
+                    }
+                    // La densité varie légèrement d'une plage à l'autre. Le dessin
+                    // est déterministe pour rester stable en défilant sur la télé.
+                    let bands: [CGFloat] = [0.014, 0.079, 0.128, 0.207, 0.252, 0.296]
+                    let pitch = max(1.5, side / 350)
+                    for (start, end) in zip(bands, bands.dropFirst()) {
+                        let spacing = pitch * (1 + 0.09 * sin(start * 100))
+                        ring(side * start, .black.opacity(0.3), pitch * 0.9)
+                        for inset in stride(from: side * start + spacing, to: side * end - spacing, by: spacing) {
+                            let light = 0.06 + 0.018 * sin(inset * 0.48)
+                            ring(inset, .white.opacity(light), 0.5)
+                            ring(inset + spacing / 2, .black.opacity(0.28), 0.65)
+                        }
+                    }
+                    // Zone lisse de fin de face, puis rebord légèrement surélevé.
+                    ring(side * 0.296, .white.opacity(0.08), 0.6)
+                    ring(side * 0.317, .white.opacity(0.12), 0.7)
+                    ring(side * 0.009, .white.opacity(0.16), 0.8)
+                }
+            }
+            .overlay {
+                Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .black, .white.opacity(0.18)],
+                                                     startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.5)
+            }
+            .shadow(color: .black.opacity(0.46), radius: 12, y: 10)
+    }
+}
+
+private struct Tonearm: View {
+    let side: CGFloat
+    let playing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let pivot = UnitPoint(x: 0.92, y: 0.08)
+    private let metal = LinearGradient(colors: [.gray, .white, Color(white: 0.68), Color(white: 0.29), .gray],
+                                       startPoint: .leading, endPoint: .trailing)
+
+    var body: some View {
+        // Le cadre du bras couvre le disque entier, même lorsque son axe est hors de l'écran.
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                Capsule().fill(metal).frame(width: side * 0.018, height: side * 0.46)
+                RoundedRectangle(cornerRadius: 2).fill(metal)
+                    .frame(width: side * 0.028, height: side * 0.032)
+                    .overlay { Rectangle().fill(.black.opacity(0.7)).frame(height: side * 0.007) }
+                cartridge
+            }
+            .position(x: side * pivot.x, y: side * (pivot.y + 0.28))
+
+            RoundedRectangle(cornerRadius: side * 0.009)
+                .fill(metal)
+                .frame(width: side * 0.054, height: side * 0.052)
+                .position(x: side * pivot.x, y: side * (pivot.y - 0.047))
+            Circle()
+                .fill(Color(white: 0.12))
+                .overlay(Circle().strokeBorder(metal, lineWidth: side * 0.007))
+                .overlay(Circle().fill(metal).padding(side * 0.021))
+                .frame(width: side * 0.087)
+                .position(x: side * pivot.x, y: side * pivot.y)
         }
         .frame(width: side, height: side)
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.75), radius: side * 0.007, x: side * 0.007, y: side * 0.012)
+        // Au repos le diamant quitte le bord, mais le bras reste sous la pochette sur la télé.
+        .rotationEffect(.degrees(playing ? 18 : -8.5), anchor: pivot)
+        .animation(reduceMotion ? nil : .spring(duration: 0.85, bounce: 0.12), value: playing)
+        .allowsHitTesting(false)
     }
 
-    /// Le bras de lecture pivote dans le coin haut droit, hors du disque — et,
-    /// le disque étant agrandi, hors de l'écran. Au repos il en sort tout
-    /// entier ; en lecture il entre en biais et pose sa cellule sur les sillons.
-    private func tonearm(_ side: CGFloat) -> some View {
-        let length = side * 0.58
-        let pivot = UnitPoint(x: 0.93, y: 0.07)
-        let width = side * 0.04
-        let metal = LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.4)],
-                                   startPoint: .leading, endPoint: .trailing)
-        // Le bras vit dans un cadre de la taille du disque qui tourne autour du
-        // pivot : un cadre propre au bras, posé hors de l'écran, ne serait pas dessiné.
-        return ZStack(alignment: .topLeading) {
-            VStack(spacing: 0) {
-                Capsule()
-                    .fill(metal)
-                    .frame(width: side * 0.016)
-                    .shadow(color: .black.opacity(0.5), radius: 3, x: 2, y: 3)
-                // La cellule, puis le diamant qui touche le disque.
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Color.base300)
-                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(.white.opacity(0.5), lineWidth: 1))
-                    .frame(width: width, height: side * 0.055)
-                    .shadow(color: .black.opacity(0.5), radius: 3, x: 2, y: 3)
-                Capsule()
-                    .fill(Color.brand)
-                    .frame(width: 2, height: side * 0.012)
+    private var cartridge: some View {
+        let shape = RoundedRectangle(cornerRadius: side * 0.007)
+        return shape
+            .fill(LinearGradient(colors: [Color(white: 0.32), Color(white: 0.075)],
+                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(shape.strokeBorder(.white.opacity(0.46), lineWidth: 0.9))
+            .overlay(alignment: .top) {
+                HStack(spacing: side * 0.015) {
+                    Circle().fill(metal).frame(width: side * 0.008)
+                    Circle().fill(metal).frame(width: side * 0.008)
+                }
+                .padding(.top, side * 0.01)
             }
-            .frame(width: width, height: length, alignment: .top)
-            .offset(x: side * pivot.x - width / 2, y: side * pivot.y)
-
-            // Le contrepoids derrière l'axe, puis l'axe lui-même.
-            Capsule()
-                .fill(Color.base300)
-                .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 1))
-                .frame(width: side * 0.035, height: side * 0.05)
-                .offset(x: side * (pivot.x - 0.0175), y: side * (pivot.y - 0.06))
-            Circle()
-                .fill(Color.base200)
-                .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 2))
-                .frame(width: side * 0.06, height: side * 0.06)
-                .shadow(color: .black.opacity(0.6), radius: 4, y: 2)
-                .offset(x: side * (pivot.x - 0.03), y: side * (pivot.y - 0.03))
-        }
-        .frame(width: side, height: side, alignment: .topLeading)
-        .rotationEffect(.degrees(isPlaying ? 20 : -5), anchor: pivot)
-        .animation(.spring(duration: 0.9, bounce: 0.3), value: isPlaying)
-        .allowsHitTesting(false)
+            .overlay(alignment: .bottom) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color.brand)
+                    .frame(width: side * 0.035, height: side * 0.016)
+                    .padding(.bottom, side * 0.005)
+            }
+            .frame(width: side * 0.048, height: side * 0.068)
     }
 }
 
@@ -164,13 +200,5 @@ struct VinylGlyph: View {
         }
         .compositingGroup()
         .frame(width: 22, height: 22)
-    }
-}
-
-private struct Glass: ViewModifier {
-    let on: Bool
-
-    func body(content: Content) -> some View {
-        if on { content.glassEffect(.clear, in: .circle) } else { content }
     }
 }

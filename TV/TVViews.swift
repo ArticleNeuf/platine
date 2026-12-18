@@ -22,7 +22,6 @@ struct TVNowPlaying: View {
     @State private var info = false
     @State private var pushed: Route?
     @State private var hearts = Hearts()
-    @State private var backdropImage: UIImage?
     /// Le bras se lève avant que la pochette ne reprenne le disque.
     @State private var lifting = false
     /// Puis la pochette remonte sur la platine, avant de revenir au carrousel.
@@ -33,6 +32,7 @@ struct TVNowPlaying: View {
     @State private var swallowsLeft = false
     /// Sur l'étagère du mode platine : le disque qu'on regarde ; nil : la platine.
     @State private var browsing: Int?
+    @State private var picked: Int?
     @FocusState private var focus: Focus?
     /// La pochette en cours glisse du carrousel à côté des paroles, et retour.
     @Namespace private var art
@@ -214,7 +214,7 @@ struct TVNowPlaying: View {
             }
         }
         .animation(.easeInOut(duration: 0.35), value: info)
-        .background { backdrop(track) }
+        .background { PlayerBackdrop(cover: track.cover) }
         // Les passés à gauche : le focus part quand même du morceau en cours.
         .defaultFocus($focus, .track(player.index))
         .animation(.easeInOut(duration: 0.5), value: idle)
@@ -233,14 +233,15 @@ struct TVNowPlaying: View {
                 .focused($focus, equals: .control("deckLeft"))
             Button {
                 wake()
-                if let browsing {
+                if let browsing, browsing > player.index, player.queue.indices.contains(browsing) {
+                    picked = browsing
                     player.jump(to: browsing)
                     self.browsing = nil
                 } else {
                     player.toggle()
                 }
             } label: {
-                VinylDeck(queue: player.queue, current: player.index, browsing: browsing, active: deckFocused,
+                VinylDeck(queue: player.queue, current: player.index, browsing: browsing, picked: picked, active: deckFocused,
                           playing: player.isPlaying && !lifting, closing: closing, quiet: info, idle: idle,
                           entrance: vinylEntrance, shelf: queue)
             }
@@ -257,7 +258,7 @@ struct TVNowPlaying: View {
                 focus = .control("deck")
             }
         }
-        .onChange(of: player.index) { browsing = nil }
+        .onChange(of: player.index) { browsing = nil; picked = nil }
         .onChange(of: queue) { browsing = nil }
     }
 
@@ -318,18 +319,8 @@ struct TVNowPlaying: View {
         return CarouselCard(side: Self.side, shadowed: !(vinyl && current)) {
             Sleeve(cover: track.cover, side: Self.side, current: current, vinyl: vinyl, playing: player.isPlaying && !lifting)
         } caption: {
-            VStack(spacing: 4) {
-                HStack(spacing: 8) {
-                    if current { Equalizer(playing: player.isPlaying).frame(width: 26, height: 22) }
-                    Text(track.title).oneLine()
-                }
-                .font(.system(size: 26, weight: .medium))
-                // Au repos, comme Musique : l'artiste et l'album.
-                Text(current && idle ? "\(track.artist) — \(track.album)" : track.artist)
-                    .font(.system(size: 26)).foregroundStyle(.secondary).oneLine()
-            }
-            // Pendant « Infos », comme Musique : les pochettes seules.
-            .opacity(info ? 0 : 1)
+            PlaybackCaption(track: track, current: current, playing: player.isPlaying, idle: idle)
+                .opacity(info ? 0 : 1)
         }
     }
 
@@ -343,7 +334,7 @@ struct TVNowPlaying: View {
             // à leur place (cœur et « ••• » sont calés à droite, rien ne bouge).
             Group {
                 round("shuffle", "shuffle") { player.shuffleUpcoming() }
-                round(player.repeatMode == .one ? "repeat.1" : "repeat", "repeat", active: player.repeatMode != .off) {
+                round(player.repeatMode == .one ? "repeat.1" : "repeat", "repeat", selected: player.repeatMode != .off) {
                     player.cycleRepeat()
                 }
             }
@@ -352,7 +343,7 @@ struct TVNowPlaying: View {
             .animation(.easeInOut(duration: 0.6), value: queue && !lyrics)
             if let track = player.current {
                 let liked = hearts.contains(track)
-                round(liked ? "heart.fill" : "heart", "heart", active: liked) {
+                round(liked ? "heart.fill" : "heart", "heart", selected: liked) {
                     Task { await hearts.toggle(track, client) }
                 }
                 Menu {
@@ -367,18 +358,18 @@ struct TVNowPlaying: View {
         }
     }
 
-    private func round(_ symbol: String, _ id: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+    private func round(_ symbol: String, _ id: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 26, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: 70, height: 70)
         }
-        .buttonStyle(RoundStyle(selected: active))
+        .buttonStyle(RoundStyle(selected: selected))
         .focused($focus, equals: .control(id))
     }
 
     /// La barre fine sur toute la largeur, comme Musique : un trait à la tête de lecture ; au focus, la
-    /// barre s'épaissit et le passé s'éclaircit jusqu'au trait, ← → avancent ou reculent de 10 s. Le
+    /// barre s’épaissit et la partie lue devient blanche. ← → avancent ou reculent de 10 s. Le
     /// temps écoulé sous le trait, le restant à droite. Tout est relu à chaque image : le trait et son
     /// chiffre glissent ensemble, sans à-coups.
     private var progress: some View {
@@ -393,7 +384,7 @@ struct TVNowPlaying: View {
                 // Le passé collé au trait, sans arrondi : seule la barre entière est arrondie.
                 ZStack(alignment: .leading) {
                     Rectangle().fill(.white.opacity(focused ? 0.3 : 0.2))
-                    Rectangle().fill(focused ? Color.white : Color.sage).frame(width: x)
+                    Rectangle().fill(focused ? Color.white : Color.brand).frame(width: x)
                 }
                 .frame(height: height)
                 .clipShape(Capsule())
@@ -477,19 +468,6 @@ struct TVNowPlaying: View {
         .focused($focus, equals: .control(label))
         .accessibilityLabel(label)
     }
-
-    private func backdrop(_ track: Track?) -> some View {
-        ZStack {
-            Color.base100
-            // Floutée une fois, en petit : un `.blur` plein écran se recalculait à chaque trame.
-            if let backdropImage { Image(uiImage: backdropImage).resizable().scaledToFill().scaleEffect(1.3).opacity(0.4) }
-        }
-        .ignoresSafeArea()
-        .animation(.easeInOut(duration: 0.6), value: backdropImage)
-        .task(id: track?.cover) {
-            if let path = track?.cover { backdropImage = await Cover.blurred(path, client: client, radius: 16) }
-        }
-    }
 }
 
 /// Au focus, le blanc et le noir de tvOS passent devant la couleur de la commande.
@@ -498,7 +476,7 @@ struct RoundStyle: ButtonStyle {
     var shape = Shape.circle
     /// Le rond translucide au repos ; sans lui, rien qu'au focus (les choix d'un sélecteur).
     var resting = true
-    /// L’action principale et les options activées restent en vert pastel hors focus.
+    /// Les options activées restent en vert pastel hors focus.
     var selected = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -529,14 +507,39 @@ struct RoundStyle: ButtonStyle {
     }
 }
 
-/// L'égaliseur de Musique devant le morceau en cours : des barres qui montent et descendent au
-/// hasard pendant la lecture, au repos à l'arrêt.
-struct Equalizer: View {
+/// Même hiérarchie sous la pochette du carrousel et sous la platine.
+struct PlaybackCaption: View {
+    let track: Track
+    let current: Bool
     let playing: Bool
+    let idle: Bool
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.22)) { context in
-            let tick = Int(context.date.timeIntervalSinceReferenceDate / 0.22)
+        VStack(spacing: 4) {
+            HStack(spacing: 10) {
+                if current {
+                    Equalizer(playing: playing)
+                        .frame(width: 26, height: 22)
+                }
+                Text(track.title).font(.system(size: 28, weight: .semibold)).oneLine()
+            }
+            Text(current && idle ? "\(track.artist) — \(track.album)" : track.artist)
+                .font(.system(size: 24))
+                .foregroundStyle(.white.opacity(0.74))
+                .oneLine()
+        }
+    }
+}
+
+/// L'égaliseur de Musique devant le morceau en cours : des barres qui montent et descendent au
+/// hasard pendant la lecture, au repos à l'arrêt.
+private struct Equalizer: View {
+    let playing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.22, paused: !playing || reduceMotion)) { context in
+            let tick = reduceMotion ? 0 : Int(context.date.timeIntervalSinceReferenceDate / 0.22)
             HStack(alignment: .bottom, spacing: 3) {
                 ForEach(0 ..< 4, id: \.self) { bar in
                     // Un pseudo-hasard stable par barre et par instant : pas de saut à chaque redessin.
@@ -551,8 +554,7 @@ struct Equalizer: View {
     }
 }
 
-/// La pochette d'une case du carrousel. En mode platine sans l'étagère (la file éteinte, les
-/// paroles), le morceau en cours a son disque sur la platine : la pochette descend pour le découvrir.
+/// Avec les paroles, la pochette du morceau en cours peut laisser place au vinyle.
 private struct Sleeve: View {
     let cover: String?
     let side: CGFloat
@@ -566,7 +568,7 @@ private struct Sleeve: View {
     var body: some View {
         ZStack {
             if onPlatter {
-                Turntable(cover: cover, isPlaying: playing, showsArm: true, glass: false)
+                Turntable(cover: cover, isPlaying: playing)
                     .frame(width: side * 0.96, height: side * 0.96)
             }
             Cover(path: cover, size: side, radius: 12)
@@ -643,7 +645,7 @@ struct TVPanel<Actions: View>: View {
         .padding(22)
         .padding(.trailing, 24)
         .frame(height: 246)
-        .background(RoundedRectangle(cornerRadius: 40).fill(Color(red: 0.11, green: 0.12, blue: 0.15).opacity(0.94)))
+        .background(RoundedRectangle(cornerRadius: 40).fill(Color.base200.opacity(0.94)))
     }
 }
 

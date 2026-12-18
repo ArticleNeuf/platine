@@ -22,8 +22,78 @@ struct PlaybackMenuActions: View {
     }
 }
 
-/// La barre de lecture fine de Musique : sans curseur, elle s'épaissit sous le doigt.
-struct Scrubber: View {
+/// La grande pochette du lecteur, avec un filet pour les illustrations très sombres.
+struct PlayerCover: View {
+    let cover: String?
+
+    var body: some View {
+        Group {
+            if let cover {
+                Cover(path: cover, size: nil, radius: 14)
+            } else {
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(LinearGradient(colors: [.base300, .base100], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay { Image("Record").resizable().scaledToFit().scaleEffect(0.8) }
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.2)))
+        .shadow(color: .black.opacity(0.46), radius: 22, y: 14)
+    }
+}
+
+/// Le bouton principal, commun au lecteur et au mini-lecteur Mac.
+struct PlayPauseButton: View {
+    @Environment(Player.self) private var player
+    let diameter: CGFloat
+
+    var body: some View {
+        Button { player.toggle() } label: {
+            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                .contentTransition(.symbolEffect(.replace))
+                .offset(x: player.isPlaying ? 0 : diameter * 0.025)
+                .frame(width: diameter, height: diameter)
+                .foregroundStyle(.white)
+                .contentShape(.circle)
+        }
+        .accessibilityLabel(player.isPlaying ? "Pause" : "Lecture")
+        .pointer()
+    }
+}
+
+/// Les compteurs et le curseur suivent ensemble la position choisie sous le doigt.
+struct PlaybackTimeline: View {
+    @Environment(Player.self) private var player
+    @State private var scrubbing: Double?
+
+    var body: some View {
+        let position = scrubbing ?? player.elapsed
+        VStack(spacing: 0) {
+            Scrubber(elapsed: player.elapsed, duration: player.duration, scrubbing: $scrubbing) {
+                player.seek(to: $0)
+            }
+            HStack(spacing: 8) {
+                Text(clock(position)).frame(maxWidth: .infinity, alignment: .leading)
+                if let format = player.current?.format, !format.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        Label(format.uppercased(), systemImage: "waveform")
+                        Text(format.uppercased())
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .frame(maxWidth: 100)
+                }
+                Text("−" + clock(max(player.duration - position, 0)))
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .lineLimit(1)
+            .font(.caption.monospacedDigit().weight(.medium))
+            .foregroundStyle(.white.opacity(0.72))
+        }
+        .onChange(of: player.current?.id) { scrubbing = nil }
+    }
+}
+
+private struct Scrubber: View {
     let elapsed: Double
     let duration: Double
     /// La position sous le doigt, partagée avec les compteurs de temps.
@@ -33,28 +103,37 @@ struct Scrubber: View {
     var body: some View {
         GeometryReader { geometry in
             let progress = PlaybackProgress.fraction(at: scrubbing ?? elapsed, duration: duration)
-            ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.2))
-                Capsule().fill(Color.echoGradient)
-                    .opacity(scrubbing == nil ? 0.86 : 1)
-                    .frame(width: geometry.size.width * progress)
-            }
-            .frame(height: scrubbing == nil ? 7 : 12)
-            .frame(maxHeight: .infinity)
-            .contentShape(.rect)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { drag in
-                        scrubbing = PlaybackProgress.position(x: drag.location.x, width: geometry.size.width, duration: duration)
-                    }
-                    .onEnded { _ in
-                        if let scrubbing { seek(scrubbing) }
-                        scrubbing = nil
-                    }
-            )
-            .animation(.spring(duration: 0.3), value: scrubbing == nil)
+            let x = geometry.size.width * progress
+            Capsule().fill(.white.opacity(0.2))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Color.echoGradient)
+                        .opacity(scrubbing == nil ? 0.86 : 1)
+                        .frame(width: x)
+                }
+                .frame(height: scrubbing == nil ? 5 : 10)
+                .overlay(alignment: .leading) {
+                    let size: CGFloat = scrubbing == nil ? 10 : 16
+                    Circle()
+                        .fill(.white)
+                        .frame(width: size, height: size)
+                        .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
+                        .offset(x: x - size / 2)
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(.rect)
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            scrubbing = PlaybackProgress.position(x: drag.location.x, width: geometry.size.width, duration: duration)
+                        }
+                        .onEnded { _ in
+                            if let scrubbing { seek(scrubbing) }
+                            scrubbing = nil
+                        }
+                )
+                .animation(.spring(duration: 0.3), value: scrubbing == nil)
         }
-        .frame(height: 24)
+        .frame(height: 32)
         .accessibilityElement()
         .accessibilityLabel("Position")
         .accessibilityValue(clock(elapsed))
@@ -83,7 +162,7 @@ struct VolumeBar: View {
                     Capsule().fill(dragging ? Color.echoSecondary : .white.opacity(0.6))
                         .frame(width: geometry.size.width * CGFloat(level))
                 }
-                .frame(height: dragging ? 12 : 7)
+                .frame(height: dragging ? 10 : 4)
                 .frame(maxHeight: .infinity)
                 .contentShape(.rect)
                 .gesture(
