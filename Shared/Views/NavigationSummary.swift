@@ -48,7 +48,8 @@ final class NavigationSummary {
     }
 
     func loadAvatar(_ client: DroppedNeedle) async {
-        guard let path = avatarPath else { avatar = NavigationAvatar(); return }
+        guard Session.shared.client?.revision == revision, !Session.shared.isChild,
+              let path = avatarPath else { avatar = NavigationAvatar(); return }
         guard let image = await Cover.load(path, client: client, pixels: 128),
               !Task.isCancelled, path == avatarPath, client.revision == revision,
               Session.shared.revision == revision else { return }
@@ -97,9 +98,10 @@ struct AccountFace: View {
 
     var body: some View {
         let current = account == session.current
-        let path = current ? NavigationSummary.shared.avatarPath : nil
+        let visible = session.client != nil && !session.isChild && (current || !session.access.needsPIN(account.id))
+        let path = current && visible ? NavigationSummary.shared.avatarPath : nil
         Group {
-            if let photo {
+            if visible, let photo {
                 Image(uiImage: photo).renderingMode(.original).resizable().scaledToFill()
             } else {
                 ProfileInitials(name: account.name, side: side)
@@ -107,8 +109,8 @@ struct AccountFace: View {
         }
         .frame(width: side, height: side)
         .clipShape(.circle)
-        .task(id: path) {
-            guard let client = session.client(for: account) else { return }
+        .task(id: visible ? (path ?? account.id) : nil) {
+            guard visible, let client = session.client(for: account) else { photo = nil; return }
             var source = path
             if !current {
                 // Relire le profil de sa dernière connexion avant de solliciter le serveur.

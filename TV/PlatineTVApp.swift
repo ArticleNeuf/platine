@@ -36,14 +36,22 @@ private struct TVRoot: View {
 
     var body: some View {
         Group {
-            if let client = session.client, !TVTab.debugLogin {
+            if session.restoring {
+                ProgressView("Connexion…")
+            } else if session.choosing {
+                ListeningStart()
+            } else if let client = session.client, let account = session.current, session.isChild {
+                ChildListening(account: account, client: client)
+            } else if let client = session.client, !TVTab.debugLogin {
                 // Rangé comme Projecteur : le compte en tête, les pages, la discothèque, puis le pied
                 // de la barre latérale de l'iPad et du Mac. Les pages sont celles de l'iPhone.
                 TabView(selection: $tab) {
-                    Tab(value: TVTab.account) {
-                        ListeningProfiles(done: { tab = .home }).debugFold()
-                    } label: {
-                        summary.avatar.tabLabel(summary.accountName, together: !session.companions.isEmpty)
+                    if session.accounts.count > 1 {
+                        Tab(value: TVTab.account) {
+                            ListeningProfiles(done: { tab = .home }).debugFold()
+                        } label: {
+                            summary.avatar.tabLabel(summary.accountName, together: !session.companions.isEmpty)
+                        }
                     }
                     Tab(value: TVTab.search, role: .search) { SearchView().debugFold() }
                     Tab("Accueil", systemImage: "house", value: .home) { home.debugFold() }
@@ -88,7 +96,7 @@ private struct TVRoot: View {
                 .task(id: session.revision) {
                     player.connect(client)
                     await session.refreshUser()
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, !session.isChild, client.revision == session.revision else { return }
                     // Comme l'iPhone : sans l'annuaire, « Voir l'artiste » ne mène nulle part.
                     await ArtistDirectory.shared.load(client)
                 }
@@ -102,7 +110,8 @@ private struct TVRoot: View {
         #if DEBUG
         // `-platineDemo YES` : connecté au mode démo intégré, pour les captures.
         .task {
-            guard session.client == nil, UserDefaults.standard.bool(forKey: "platineDemo") else { return }
+            guard session.client == nil, !session.restoring, !session.choosing, session.accounts.isEmpty,
+                  UserDefaults.standard.bool(forKey: "platineDemo") else { return }
             session.server = "demo"
             try? await session.login(username: "demo", password: "demo")
         }
@@ -163,10 +172,16 @@ extension TVTab {
 private struct TVSettings: View {
     @Environment(Session.self) private var session
     @State private var chosen: Account?
+    @State private var gate = ProfileGate()
 
     var body: some View {
         @Bindable var session = session
         SettingsPage {
+            if let account = session.current {
+                ProfileControls(access: session.access, id: account.id, name: account.name,
+                                multiple: session.accounts.count > 1, lock: { session.lock() },
+                                changed: { session.accessChanged() })
+            }
             VStack(alignment: .leading, spacing: 14) {
                 FilterTitle("Serveur")
                 ServerField("DroppedNeedle", prompt: "https://", text: $session.server)
@@ -184,7 +199,9 @@ private struct TVSettings: View {
                         }
                         .buttonStyle(.bubble)
                     }
-                    Button { session.addAccount() } label: { ProfileBubble(name: "Ajouter", symbol: "plus", side: side) }
+                    Button {
+                        gate.authorize(session.access, parent: true) { session.addAccount() }
+                    } label: { ProfileBubble(name: "Ajouter", symbol: "plus", side: side) }
                         .buttonStyle(.bubble)
                         .accessibilityLabel("Ajouter un compte")
                 }
@@ -193,10 +210,11 @@ private struct TVSettings: View {
             EchoWordmark(.platine, size: 32)
                 .frame(maxWidth: .infinity)
         }
+        .profilePrompts(gate)
         .confirmationDialog(chosen?.name ?? "", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }),
                             titleVisibility: .visible, presenting: chosen) { account in
-            if account != session.current { Button("Utiliser ce compte") { session.use(account) } }
-            Button("Se déconnecter", role: .destructive) { session.remove(account) }
+            if account != session.current { Button("Utiliser ce compte") { session.select(account, gate: gate) } }
+            Button("Se déconnecter", role: .destructive) { session.remove(account, gate: gate) }
         }
     }
 }

@@ -59,6 +59,7 @@ final class Player {
     /// Le flux du morceau en cours : en panne, la file le retire aussitôt, on le reconnaît par là.
     @ObservationIgnored private var streaming: ObjectIdentifier?
     @ObservationIgnored private var client: DroppedNeedle?
+    @ObservationIgnored private var childPlayback = false
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
     @ObservationIgnored private var status: NSKeyValueObservation?
     /// Vrai pendant qu'on tire de nouveaux disques du bac pour la pile.
@@ -143,11 +144,24 @@ final class Player {
 
     // MARK: Commandes
 
+    /// Les commandes externes et les réponses tardives passent par le même contrôle.
+    private static func canPlay(_ client: DroppedNeedle, child: Bool = false) -> Bool {
+        let session = Session.shared
+        return client.cache.isValid && session.client?.revision == client.revision && session.isChild == child
+    }
+
+    private var active: Bool {
+        guard let client else { return false }
+        return Self.canPlay(client, child: childPlayback)
+    }
+
     func connect(_ client: DroppedNeedle) {
-        guard client.cache.isValid else { return }
-        if self.client?.cache.revision != client.cache.revision {
+        let child = Session.shared.isChild
+        guard Self.canPlay(client, child: child) else { return }
+        if self.client?.revision != client.revision || childPlayback != child {
             if self.client != nil { stop() }
-            history = Self.savedHistory(using: client)
+            childPlayback = child
+            history = child ? [] : Self.savedHistory(using: client)
         }
         self.client = client
     }
@@ -166,6 +180,7 @@ final class Player {
     @ObservationIgnored private var debugSeeded = false
 
     func debugSeed(_ tracks: [Track]) {
+        guard active, !childPlayback else { return }
         debugSeeded = true
         replaceQueue()
         queue = tracks
@@ -177,6 +192,7 @@ final class Player {
     @ObservationIgnored private var debugFirstAfterRetry: Double?
 
     func debugRetryTest(_ tracks: [Track], using client: DroppedNeedle) {
+        guard Self.canPlay(client) else { return }
         debugSeeded = true
         debugBadStreams = 2
         volume = 0
@@ -189,8 +205,19 @@ final class Player {
     #endif
 
     func play(_ tracks: [Track], from index: Int = 0, source: PlaySource? = nil, using client: DroppedNeedle) {
-        guard tracks.indices.contains(index), client.cache.isValid else { return }
-        if self.client?.cache.revision != client.cache.revision { connect(client) }
+        guard Self.canPlay(client) else { return }
+        start(tracks, from: index, source: source, using: client)
+    }
+
+    /// Seules les listes reçues de la discothèque du profil enfant entrent ici.
+    func playChildLibrary(_ tracks: [Track], from index: Int, using client: DroppedNeedle) {
+        guard Self.canPlay(client, child: true) else { return }
+        start(tracks, from: index, source: nil, using: client)
+    }
+
+    private func start(_ tracks: [Track], from index: Int, source: PlaySource?, using client: DroppedNeedle) {
+        guard tracks.indices.contains(index) else { return }
+        connect(client)
         replaceQueue()
         self.source = source
         sourceTracks = Set(tracks.map(\.id))
@@ -203,7 +230,11 @@ final class Player {
 
     func resume() {
         // Platine vide : on pose le premier disque du bac.
-        guard current != nil else { Task { await playCrate() }; return }
+        guard active else { return }
+        guard current != nil else {
+            if !childPlayback { Task { await playCrate() } }
+            return
+        }
         // Après une erreur, « lecture » retente le chargement.
         if error != nil { return load() }
         player.play()
@@ -273,7 +304,7 @@ final class Player {
 
     /// « À la fin de la pile ».
     func enqueue(_ tracks: [Track], using client: DroppedNeedle) {
-        guard client.cache.isValid else { return }
+        guard Self.canPlay(client) else { return }
         guard current != nil, self.client?.cache.revision == client.cache.revision else { return play(tracks, using: client) }
         refillPolicy = .automatic
         queue += tracks
@@ -282,7 +313,7 @@ final class Player {
 
     /// « Lire ensuite » : juste après le morceau en cours.
     func playNext(_ tracks: [Track], using client: DroppedNeedle) {
-        guard client.cache.isValid else { return }
+        guard Self.canPlay(client) else { return }
         guard current != nil, self.client?.cache.revision == client.cache.revision else { return play(tracks, using: client) }
         refillPolicy = .automatic
         queue.insert(contentsOf: tracks, at: index + 1)
@@ -291,7 +322,7 @@ final class Player {
 
     /// En fin de pile, on puise dans le bac sauf si l'utilisateur vient de la vider.
     func refillIfNeeded(manual: Bool = false) {
-        guard current != nil, upcoming.count < 5, !refilling, let client,
+        guard current != nil, upcoming.count < 5, !refilling, let client, Self.canPlay(client),
               refillPolicy.allows(at: index, manual: manual) else { return }
         let generation = queueGeneration
         refilling = true
@@ -303,7 +334,7 @@ final class Player {
                 }
             }
             let crate = try? await client.crate()
-            guard !Task.isCancelled, client.cache.isValid, lifetime.accepts(generation), upcoming.count < 5 else { return }
+            guard !Task.isCancelled, Self.canPlay(client), lifetime.accepts(generation), upcoming.count < 5 else { return }
             let additions = refillPolicy.additions(crate?.items.map(\.track), to: queue, at: index)
             guard !additions.isEmpty else { return }
             let needsPreload = upcoming.isEmpty && repeatMode != .one
@@ -357,6 +388,7 @@ final class Player {
         sourceTracks = []
         artwork = nil
         client = nil
+        childPlayback = false
         history = []
         elapsed = 0
         duration = 0
@@ -368,7 +400,7 @@ final class Player {
     // MARK: Interne
 
     private func load() {
-        guard let track = current, let client else { return }
+        guard active, let track = current, let client else { return }
         retryTask?.cancel()
         retryTask = nil
         retries = 0
@@ -431,7 +463,7 @@ final class Player {
     /// Prépare derrière le morceau en cours celui qui suivra (le même, en répétition d'un seul).
     /// À rappeler quand la file change : un morceau préparé qui n'est plus le bon serait joué.
     private func preloadNext() {
-        guard let current = player.currentItem, let client else { return }
+        guard active, let current = player.currentItem, let client else { return }
         for item in player.items() where item !== current { player.remove(item) }
         preloaded = nil
         let next = repeatMode == .one ? index : repeatMode == .all && index + 1 >= queue.count ? 0 : index + 1
@@ -520,7 +552,7 @@ final class Player {
             #endif
             retryTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(delay))
-                guard let self, !Task.isCancelled, self.current == track else { return }
+                guard let self, !Task.isCancelled, self.active, self.current == track else { return }
                 self.retryTask = nil
                 self.startStream(of: track, using: client)
                 if self.isPlaying { self.player.play() }
@@ -570,6 +602,7 @@ final class Player {
     /// `-platineSeedHistory YES` : un album, une playlist et une plage seule dans les dernières écoutes,
     /// pour les captures. À ne lancer que sur un simulateur de test : l'historique est enregistré.
     func debugSeedHistory(album: Track, playlist: PlaySource) {
+        guard active, !childPlayback else { return }
         let albumSource = PlaySource(kind: .album, id: album.albumID ?? "", title: album.album,
                                      subtitle: album.artist, covers: album.cover.map { [$0] } ?? [])
         // L'album posé sur la platine, à l'arrêt et sans son : son bouton doit rester affiché.
@@ -597,9 +630,9 @@ final class Player {
     /// Pose les disques du bac sur la platine.
     func playCrate() async {
         let generation = queueGeneration
-        guard let client else { return }
+        guard let client, Self.canPlay(client) else { return }
         let crate = try? await client.crate()
-        guard client.cache.isValid, !Task.isCancelled, generation == queueGeneration else { return }
+        guard Self.canPlay(client), !Task.isCancelled, generation == queueGeneration else { return }
         guard let crate, !crate.items.isEmpty else {
             if current == nil { error = crate == nil ? "Bac indisponible. Réessaie." : "Le bac est vide." }
             return
@@ -615,17 +648,19 @@ final class Player {
         #endif
         let session = Session.shared
         listeners = [client]
-        if session.revision == client.revision { listeners += session.companionClients }
+        if !childPlayback, session.revision == client.revision { listeners += session.companionClients }
         let listening = listenFor(track)
         for listener in listeners {
-            let primary = listener.revision == client.revision
-            // Une playlist ou une radio peut être privée. Seul l'album se partage tel quel.
-            let origin = primary || currentSource?.kind == .album ? currentSource : nil
-            let recent = RecentListen(track: track, source: origin)
-            let previous = primary ? history : Self.savedHistory(using: listener)
-            let latest = Array(([recent] + previous.filter { $0.id != recent.id }).prefix(20))
-            if primary { history = latest }
-            Self.saveHistory(latest, using: listener)
+            if !childPlayback {
+                let primary = listener.revision == client.revision
+                // Une playlist ou une radio peut être privée. Seul l'album se partage tel quel.
+                let origin = primary || currentSource?.kind == .album ? currentSource : nil
+                let recent = RecentListen(track: track, source: origin)
+                let previous = primary ? history : Self.savedHistory(using: listener)
+                let latest = Array(([recent] + previous.filter { $0.id != recent.id }).prefix(20))
+                if primary { history = latest }
+                Self.saveHistory(latest, using: listener)
+            }
 
             guard !scrobbled else { continue }
             Task { try? await listener.scrobbleNowPlaying(listening) }

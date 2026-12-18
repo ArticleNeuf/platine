@@ -27,13 +27,24 @@ struct SettingsView: View {
     @State private var error: String?
     /// Le compte dont on ouvre les options (Apple TV, sans menu).
     @State private var chosen: Account?
+    @State private var gate = ProfileGate()
 
     var body: some View {
         NavigationStack {
             SettingsPage {
                 header
-                ListeningProfiles(add: add)
-                SettingsCard("Comptes") { accountRows }
+                if let account = session.current {
+                    ProfileControls(access: session.access, id: account.id, name: account.name,
+                                    multiple: session.accounts.count > 1, lock: { session.lock() },
+                                    changed: { session.accessChanged() })
+                }
+                if session.accounts.count > 1 {
+                    ListeningProfiles(add: add)
+                    SettingsCard("Comptes") { accountRows }
+                } else {
+                    Button("Ajouter un compte", systemImage: "person.badge.plus", action: add)
+                        .buttonStyle(.glass).pointer()
+                }
                 SettingsCard("Serveur", footer: "Celui des comptes que tu ajoutes ; chaque compte garde le sien.") { serverRow }
 
                 myAccount
@@ -70,6 +81,7 @@ struct SettingsView: View {
             .onChange(of: session.current?.id) { _, id in if id != nil { Task { await load() } } }
             .refreshable { await load() }
         }
+        .profilePrompts(gate)
     }
 
     // MARK: Cartes
@@ -181,21 +193,19 @@ struct SettingsView: View {
     }
 
     private func use(_ account: Account) {
-        session.use(account)
+        session.select(account, gate: gate)
     }
 
     private func add() {
-        session.addAccount()
-        dismiss()
+        gate.authorize(session.access, parent: true) { session.addAccount() }
     }
 
     private func remove(_ account: Account) {
-        if account == session.current { logout() } else { session.remove(account) }
+        session.remove(account, gate: gate)
     }
 
     private func logout() {
-        session.logout()
-        dismiss()
+        if let account = session.current { remove(account) } else { session.logoutToLogin() }
     }
 
     // MARK: En-tête

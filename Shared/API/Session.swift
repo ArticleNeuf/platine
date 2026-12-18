@@ -17,6 +17,65 @@ final class Session {
     static let defaultServer = "https://"
     #endif
 
+    let access = ProfileAccess()
+    private(set) var restoring = false
+    private(set) var choosing = false
+    private(set) var startID: String?
+    var isChild: Bool { current.map { access.isChild($0.id) } ?? false }
+
+    func select(_ account: Account, companions others: [Account] = [], gate: ProfileGate, done: (() -> Void)? = nil) {
+        let start = revision
+        gate.select(account, companions: others, among: accounts, current: current, active: companions, access: access) { [weak self] group in
+            guard let self, revision == start, accounts.contains(account) else { return }
+            if current != account { open(account) }
+            guard current == account else { showLogin(); return }
+            setCompanions(group)
+            done?()
+        }
+    }
+
+    /// Une préférence accélère la sélection, elle n’accorde aucun droit.
+    private func start() {
+        let connected = accounts.filter { Keychain.load($0.id) != nil }
+        guard !connected.isEmpty else { return }
+        let preferred = access.preferred(among: accounts.map(\.id))
+        let id = connected.count == 1 ? connected.first?.id : preferred
+        if let account = connected.first(where: { $0.id == id }) {
+            use(account)
+        } else {
+            choosing = true
+        }
+    }
+
+    private func use(_ account: Account) {
+        if access.needsPIN(account.id) {
+            lock()
+            startID = account.id
+        } else {
+            open(account)
+        }
+    }
+
+    func lock() {
+        showLogin()
+        choosing = !accounts.isEmpty
+        if let only = accounts.first, accounts.count == 1, access.needsPIN(only.id) {
+            startID = only.id
+        }
+    }
+
+    func accessChanged() {
+        guard let current else { return }
+        open(current)
+    }
+
+    func showLogin() {
+        previous = nil
+        choosing = false
+        startID = nil
+        if current != nil { activate(nil, account: nil) }
+    }
+
     private(set) var client: DroppedNeedle?
     private(set) var revision = UUID()
     private(set) var current: Account?
@@ -26,7 +85,7 @@ final class Session {
     private(set) var user: User?
     var server: String
 
-    var isAdmin: Bool { user?.role == "admin" }
+    var isAdmin: Bool { !isChild && user?.role == "admin" }
 
     /// Les comptes déjà connectés sur cet appareil, pour passer de l'un à l'autre (Apple TV).
     private(set) var accounts: [Account] = Account.saved {
@@ -52,7 +111,7 @@ final class Session {
         companions.compactMap { otherClients[$0.id] }
     }
 
-    func setCompanions(_ selection: [Account]) {
+    private func setCompanions(_ selection: [Account]) {
         guard let current else { return }
         companions = current.companions(selection, among: accounts).filter { client(for: $0) != nil }
         Player.shared.retainCompanions(companionClients)
@@ -67,11 +126,14 @@ final class Session {
         for other in otherClients.values { other.cache.invalidate() }
         otherClients.removeAll()
         client?.cache.invalidate()
+        PlayerNavigation.shared.target = nil
         ArtistDirectory.shared.reset()
         ListenCounts.clearMemory()
         client = next
         revision = next?.revision ?? UUID()
         current = account
+        choosing = false
+        startID = nil
         self.user = user
         UserDefaults.standard.set(account?.id, forKey: "currentAccount")
     }
@@ -94,11 +156,19 @@ final class Session {
         profile.remove()
     }
 
-    /// Oublie un compte enregistré ; le compte en cours se déconnecte.
-    func remove(_ account: Account) {
-        if account == current { return logout() }
-        if account == previous { previous = nil }
-        forget(account)
+    func remove(_ account: Account, gate: ProfileGate) {
+        let start = revision
+        gate.authorize(access, profiles: [(account.id, account.profileName)], parent: access.isChild(account.id)) { [weak self] in
+            guard let self, revision == start, accounts.contains(account) else { return }
+            access.forget(account.id)
+            if account == current {
+                logoutToLogin()
+                self.start()
+            } else {
+                if account == previous { previous = nil }
+                forget(account)
+            }
+        }
     }
 
     init() {
@@ -129,13 +199,28 @@ final class Session {
             Account.saved = unique
         }
         if let url = URL(string: server), let token = Keychain.token {
-            let id = UserDefaults.standard.string(forKey: "currentAccount")
-            let account = accounts.first { $0.id == id && $0.server == url.absoluteString }
-            // Une ancienne installation ne connaît pas encore l'identifiant actif. Jusqu'à /me,
-            // elle utilise un cache éphémère au lieu de choisir un profil par défaut.
-            let cache = account.map { ProfileCache(server: url, account: $0.id) } ?? ProfileCache()
-            activate(DroppedNeedle(server: url, token: token, cache: cache), account: account)
+            if accounts.isEmpty {
+                // Identifier l’ancienne session avant d’exposer son client aux vues, à Siri ou à CarPlay.
+                restoring = true
+                Task { await restoreLegacy(server: url, token: token) }
+                return
+            }
+            if let id = UserDefaults.standard.string(forKey: "currentAccount"),
+               accounts.contains(where: { $0.id == id && $0.server == server }), Keychain.load(id) == nil {
+                Keychain.save(token, for: id)
+            }
         }
+        start()
+    }
+
+    private func restoreLegacy(server: URL, token: String) async {
+        defer { restoring = false }
+        let start = revision
+        let legacy = DroppedNeedle(server: server, token: token, cache: ProfileCache())
+        guard let me = try? await legacy.me(), !Task.isCancelled, revision == start else { return }
+        let account = Account(server: server.absoluteString, userID: me.id, name: me.displayName)
+        remember(account, token: token)
+        use(account)
     }
 
     func login(username: String, password: String) async throws {
@@ -150,35 +235,44 @@ final class Session {
         UserDefaults.standard.set(url.absoluteString, forKey: "server")
         Keychain.token = token
         let account = Account(server: url.absoluteString, userID: auth.user.id, name: auth.user.displayName)
-        let cache = ProfileCache(server: url, account: account.id)
         previous = nil
+        if access.needsPIN(account.id) {
+            remember(account, token: token)
+            use(account)
+            return
+        }
+        let cache = ProfileCache(server: url, account: account.id)
         activate(DroppedNeedle(server: url, token: token, cache: cache), account: account, user: auth.user)
-        remember()
+        remember(account, token: token)
     }
 
     func refreshUser() async {
-        guard let client, let me = try? await client.me(), client.revision == revision,
-              !Task.isCancelled else { return }
+        guard let client, let token = client.token, let me = try? await client.me(),
+              client.revision == revision, !Task.isCancelled else { return }
         let account = Account(server: client.server.absoluteString, userID: me.id, name: me.displayName)
         if account != current {
+            if access.needsPIN(account.id) {
+                remember(account, token: token)
+                use(account)
+                return
+            }
             let cache = ProfileCache(server: client.server, account: account.id)
             activate(DroppedNeedle(server: client.server, token: client.token, cache: cache), account: account, user: me)
         } else {
             current = account
             user = me
         }
-        remember()
+        remember(account, token: token)
     }
 
     /// Le compte en cours rejoint la liste, avec son jeton, pour y revenir sans mot de passe.
-    private func remember() {
-        guard let account = current, let token = Keychain.token else { return }
+    private func remember(_ account: Account, token: String) {
         Keychain.save(token, for: account.id)
         if let index = accounts.firstIndex(of: account) { accounts[index] = account } else { accounts.append(account) }
     }
 
     /// Passe sur un autre compte enregistré. Ses caches ne doivent pas se mêler à ceux du précédent.
-    func use(_ account: Account) {
+    private func open(_ account: Account) {
         guard let token = Keychain.load(account.id), let url = URL(string: account.server) else { return }
         server = account.server
         UserDefaults.standard.set(account.server, forKey: "server")
@@ -190,11 +284,6 @@ final class Session {
 
     /// Le compte quitté pour en ajouter un : « Annuler » y revient.
     private(set) var previous: Account?
-
-    func cancelAdding() {
-        if let previous { use(previous) }
-        previous = nil
-    }
 
     /// Ajouter un compte : l'écran de connexion, les comptes enregistrés restent.
     func addAccount() {
@@ -233,7 +322,7 @@ final class Session {
 
 }
 
-/// Le jeton de DroppedNeedle, seul secret de l'app.
+/// Les jetons de DroppedNeedle.
 enum Keychain {
     private static let query: [CFString: Any] = [
         kSecClass: kSecClassGenericPassword,

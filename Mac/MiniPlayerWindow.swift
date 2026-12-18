@@ -14,8 +14,17 @@ struct MiniPlayerWindow: View {
     @Environment(Player.self) private var player
 
     var body: some View {
+        let session = Session.shared
+        if session.client != nil, !session.isChild {
+            controls.id(session.revision)
+        } else {
+            ContentUnavailableView("Ouvre Platine", systemImage: "lock")
+        }
+    }
+
+    private var controls: some View {
         let track = player.current
-        VStack(spacing: 14) {
+        return VStack(spacing: 14) {
             Turntable(cover: track?.cover, isPlaying: player.isPlaying)
                 .frame(width: 226, height: 226)
             VStack(spacing: 2) {

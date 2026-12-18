@@ -12,6 +12,12 @@ Les trois projets XCUITest pilotent l’app de démonstration déjà installée 
 | padtests | iPad mini (A17 Pro) | Menu de compte en portrait, saisie puis rotation, ouverture d’un album et retour en portrait |
 | tvtests | Apple TV 1080p | Accès démo à la télécommande, lancement d’un morceau, progression, pause et reprise |
 
+Le test iPhone `ProfileUX/testProfilsDeDemonstration` utilise une installation vierge et
+une compilation Debug signée pour le simulateur afin de tester le trousseau. L’exécuter seul
+avant les autres tests. Il vérifie le verrouillage, la persistance du mode enfant et
+la sélection du profil par défaut après relance. Il laisse les deux profils de démonstration
+sur le simulateur.
+
 Le test Apple TV joue brièvement un MP3 de démonstration. La vérification porte sur les commandes et la progression visible du lecteur.
 
 Le parcours hors ligne utilise `-platineDemoOffline YES` en Debug pour faire échouer le chargement de l’accueil de démonstration, même en présence du cache. Il saisit une adresse sans envoyer les identifiants.

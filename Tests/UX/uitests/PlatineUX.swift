@@ -73,7 +73,6 @@ final class PlatineUX: XCTestCase {
 
         disconnect(app)
         app.buttons["Utiliser un compte enregistré"].tap()
-        app.buttons["Démo · demo.platine.invalid"].tap()
         XCTAssertTrue(avatar.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
         XCTAssertEqual(avatar.value as? String, "Démo")
     }

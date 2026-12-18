@@ -68,6 +68,7 @@ struct PlatineApp: App {
         .commands {
             CommandMenu("Lecture") {
                 Button(player.isPlaying ? "Pause" : "Lecture") { player.toggle() }
+                    .disabled(Session.shared.client == nil || (Session.shared.isChild && player.current == nil))
                     .keyboardShortcut(.space, modifiers: [])
                 Button("Suivant") { player.next() }
                     .disabled(!player.canSkipForward)
@@ -76,7 +77,11 @@ struct PlatineApp: App {
                     .disabled(player.current == nil)
                     .keyboardShortcut(.leftArrow, modifiers: .command)
                 Divider()
-                Button("Ouvrir le lecteur") { showsPlayer = true }
+                Button("Ouvrir le lecteur") {
+                    guard Session.shared.client != nil, !Session.shared.isChild else { return }
+                    showsPlayer = true
+                }
+                    .disabled(Session.shared.client == nil || Session.shared.isChild)
                     .keyboardShortcut("l", modifiers: .command)
             }
         }
@@ -101,7 +106,13 @@ private struct RootView: View {
 
     var body: some View {
         Group {
-            if let client = session.client, !DebugScreen.login {
+            if session.restoring {
+                ProgressView("Connexion…")
+            } else if session.choosing {
+                ListeningStart()
+            } else if let client = session.client, let account = session.current, session.isChild {
+                ChildListening(account: account, client: client)
+            } else if let client = session.client, !DebugScreen.login {
                 Group {
                     #if targetEnvironment(macCatalyst)
                     // Sur Mac, comme Musique : une barre latérale et la barre de lecture flottante.
@@ -128,7 +139,7 @@ private struct RootView: View {
                 .task(id: session.revision) {
                     player.connect(client)
                     await session.refreshUser()
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, !session.isChild, client.revision == session.revision else { return }
                     await ArtistDirectory.shared.load(client)
                     guard !Task.isCancelled else { return }
                     #if DEBUG
@@ -167,12 +178,13 @@ private struct RootView: View {
         #if DEBUG
         .task {
             // Le même lancement de démonstration que sur Apple TV, uniquement en Debug.
-            if session.client == nil, UserDefaults.standard.bool(forKey: "platineDemo") {
+            if session.client == nil, !session.restoring, !session.choosing, session.accounts.isEmpty,
+               UserDefaults.standard.bool(forKey: "platineDemo") {
                 session.server = "demo"
                 try? await session.login(username: "demo", password: "demo")
             }
             Task { await DebugScreen.runScrollScript() }
-            if UserDefaults.standard.bool(forKey: "platineSeedHistory"), let client = session.client,
+            if !session.isChild, UserDefaults.standard.bool(forKey: "platineSeedHistory"), let client = session.client,
                let playlist = try? await client.playlists().playlists.first,
                let album = try? await client.albums().items.first,
                let track = try? await client.tracks(of: album.musicbrainzId).first {

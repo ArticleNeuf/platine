@@ -4,6 +4,7 @@ import SwiftUI
 struct LoginView: View {
     var maxWidth: CGFloat = 560
     @Environment(Session.self) private var session
+    @State private var gate = ProfileGate()
     @State private var username = ""
     @State private var password = ""
     @State private var working = false
@@ -42,12 +43,12 @@ struct LoginView: View {
                         .onSubmit(signIn)
                 }
             } footer: {
-                if session.previous != nil {
-                    Button("Annuler") { session.cancelAdding() }
+                if let previous = session.previous {
+                    Button("Annuler") { session.select(previous, gate: gate) }
                         .buttonStyle(.borderless).pointer()
                         .disabled(working)
                 } else if !session.accounts.isEmpty {
-                    SavedProfileButton(session.accounts, select: session.use)
+                    SavedProfileButton(session.accounts) { session.select($0, gate: gate) }
                         .disabled(working)
                 } else {
                     Button {
@@ -66,6 +67,7 @@ struct LoginView: View {
             .padding(.vertical, 32)
             .frame(maxWidth: .infinity)
         }
+        .profilePrompts(gate)
         .defaultScrollAnchor(.center, for: .alignment)
         #if !os(tvOS)
         .scrollDismissesKeyboard(.interactively)

@@ -1,5 +1,6 @@
 #if canImport(CarPlay)
 import CarPlay
+import Observation
 
 /// Platine dans la voiture : trois onglets — le bac, les albums récents, les
 /// playlists — et l'écran « À l'écoute » de CarPlay, nourri par le lecteur.
@@ -9,10 +10,27 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     func templateApplicationScene(_ scene: CPTemplateApplicationScene,
                                   didConnect interfaceController: CPInterfaceController) {
         interface = interfaceController
-        guard let client = Session.shared.client else {
+        refresh()
+    }
+
+    /// CarPlay peut rester connecté pendant un verrouillage ou un changement
+    /// de profil. Remplacer alors aussi ses onglets et ses éventuelles fiches.
+    private func refresh() {
+        guard let interfaceController = interface else { return }
+        let session = Session.shared
+        let client: DroppedNeedle? = withObservationTracking {
+            let active = session.client
+            return session.isChild ? nil : active
+        } onChange: { [weak self, weak interfaceController] in
+            Task { @MainActor in
+                guard let self, self.interface === interfaceController else { return }
+                self.refresh()
+            }
+        }
+        guard let client else {
             let template = CPListTemplate(title: "Platine", sections: [])
-            template.emptyViewTitleVariants = ["Connecte-toi sur l'iPhone"]
-            template.emptyViewSubtitleVariants = ["Ouvre Platine et pose l'aiguille."]
+            template.emptyViewTitleVariants = ["Ouvre Platine sur l’iPhone"]
+            template.emptyViewSubtitleVariants = ["Choisis un profil adulte pour utiliser CarPlay."]
             interfaceController.setRootTemplate(template, animated: false, completion: nil)
             return
         }
@@ -67,20 +85,29 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         return template
     }
 
+    private static func stillActive(_ client: DroppedNeedle) -> Bool {
+        client.cache.isValid && client.revision == Session.shared.client?.revision && !Session.shared.isChild
+    }
+
     /// Une ligne par disque ; la toucher le pose sur la platine et ouvre « À l'écoute ».
     private func fill(_ template: CPListTemplate, client: DroppedNeedle,
                       rows: [(title: String, detail: String?, cover: String?, play: @MainActor () async -> Void)]) {
+        guard Self.stillActive(client) else { return }
         let items = rows.map { row in
             let item = CPListItem(text: row.title, detailText: row.detail)
             item.handler = { [weak self] _, completion in
                 Task { @MainActor in
+                    defer { completion() }
+                    guard Self.stillActive(client) else { return }
                     await row.play()
-                    completion()
+                    guard Self.stillActive(client) else { return }
                     self?.interface?.pushTemplate(CPNowPlayingTemplate.shared, animated: true, completion: nil)
                 }
             }
             if let cover = row.cover {
-                Task { if let image = await Cover.load(cover, client: client) { item.setImage(image) } }
+                Task {
+                    if let image = await Cover.load(cover, client: client), Self.stillActive(client) { item.setImage(image) }
+                }
             } else {
                 item.setImage(UIImage(named: "Record"))
             }
