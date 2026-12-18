@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/ArticleNeuf">ArticleNeuf</a> &nbsp;·&nbsp; <strong>Paragraph 01</strong>
+  <a href="https://github.com/ArticleNeuf">ArticleNeuf</a> &nbsp;·&nbsp; <strong>Alinéa 01</strong>
 </p>
 
 **Platine** puts your [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) collection on a virtual turntable. Pick an album and its artwork becomes the spinning label on a vinyl record. When synced lyrics are available, tap a line to hear it again.
