@@ -1,74 +1,60 @@
-# Platine
+<h1 align="center">
+  <img src="https://raw.githubusercontent.com/ArticleNeuf/.github/main/profile/banners/platine.png" width="100%" alt="Platine">
+</h1>
 
-Application iOS native (SwiftUI) pour [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) :
-suggestions, recherche et demandes d'albums, suivi des demandes et du Wanted.
+<p align="center">
+  <a href="https://github.com/ArticleNeuf">ArticleNeuf</a> &nbsp;·&nbsp; <strong>Paragraph 01</strong>
+</p>
 
-- iOS 26+, Swift 6, interface partagée avec [Coulisse](../coulisse/README.md).
-- La lecture passe par `/api/v1/stream/local/{id}` (bibliothèque locale de DroppedNeedle) ;
-  le lecteur est dans `Shared/Player/`, avec la platine (`Turntable.swift`).
-- L'API de DroppedNeedle est dans `Shared/API/DroppedNeedle.swift`, seul fichier
-  qui connaît le préfixe `/api/v1` (la v3 passera à `/api/v3`).
-- Un dossier par plateforme, synchronisés avec le `.xcodeproj` (un fichier ajouté
-  est compilé sans toucher au projet) :
-  - `Shared/` : API, lecteur, thème, polices, assets — compilé partout ;
-  - `iOS/` : iPhone et iPad (une seule app, l'iPad s'adapte par size class) ;
-  - `Mac/` : Mac Catalyst, même target `Platine` que `iOS/` ;
-  - `TV/` : Apple TV, target `PlatineTV`.
+**Platine** puts your [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) collection on a virtual turntable. Pick an album and its artwork becomes the spinning label on a vinyl record. When synced lyrics are available, tap a line to hear it again.
 
-## Accès aux profils
+Connect to your DroppedNeedle v3 server on iPhone, iPad, Mac or Apple TV. Play a mix from your library, browse recommendations or search the catalog. If an album is missing, request it and follow its progress in **Requests** and **Wanted**.
 
-Un seul compte connecté s’ouvre directement. Avec plusieurs comptes, ouvrir celui à utiliser
-au démarrage puis activer « Profil par défaut » dans les réglages du compte. Désactiver
-l’option pour retrouver le choix au lancement.
+## Try the demo
 
-« Créer un code PIN » protège ce profil avec quatre chiffres, y compris au démarrage
-et lors d’un changement de profil. « Verrouiller maintenant » ferme la session de lecture
-et conserve le compte sur cet appareil.
+Choose **Try the demo** on the sign-in screen to explore three albums and a playlist without a server. The first profile is `demo`. To try listening together, add another account with `demo` as the server, `demo2` as the username and any demo password.
 
-Avant d’activer le mode enfant, configurer sur DroppedNeedle un compte avec les droits souhaités
-puis le connecter à l’app. L’espace enfant donne accès aux albums et morceaux de sa bibliothèque. Les suggestions du catalogue, les demandes et l’écoute en groupe sont désactivées.
-Tout ce que le serveur autorise pour cette bibliothèque peut être affiché. L’app ne change
-aucun droit sur le serveur.
+## Listen together
 
-Le premier profil enfant permet de créer le code parental. Il ouvre « Espace parents »
-et protège les profils adultes sans PIN personnel. Pour désactiver le mode enfant,
-ouvrir « Espace parents » depuis la bibliothèque de l’enfant. Ces réglages sont propres
-à chaque appareil et à chaque application.
+Share one playback session while keeping everyone’s listening history separate. In **Settings**, turn on **Listen together** and select other accounts on the same server. On Apple TV, choose **Together** under **Who’s listening?** and confirm the profiles.
 
-## Écouter ensemble
+Each profile gets its own now-playing status and sends plays to its connected services according to its settings. Listeners join on the next track and leave as soon as you deselect them. Switching the main profile or closing the app ends the group session.
 
-Dans Réglages, activer « Écouter ensemble » et cocher les autres comptes du même serveur.
-Sur Apple TV, choisir « Ensemble » dans « Qui écoute ? » puis valider les profils.
-Chaque profil reçoit son historique et sa présence, avec les écoutes transmises à ses services
-selon ses réglages. Un ajout prend effet au prochain morceau et un retrait dès la désélection.
-Le groupe se dissout au changement de profil principal ou à la fermeture de l’app.
+## Profiles and parental controls
 
-Pour commencer sans serveur, choisir « Essayer la démo » sur l’écran de connexion.
-Pour tester l’écoute ensemble, ajouter le second profil sur le serveur `demo` avec
-l’identifiant `demo2` et un mot de passe de démonstration au choix. Le premier profil est `demo`.
+- A single account opens automatically. With several accounts, select one and enable **Default profile** in its settings. Turn it off to choose a profile at launch.
+- Choose **Create a PIN** to require four digits at launch and when switching profiles. **Lock now** ends playback and keeps the account on the device.
+- Set the child’s permissions in DroppedNeedle first, then sign in with that account. The child can see every album and track the server allows. **Kids mode** leaves server permissions unchanged and disables catalog suggestions, requests and group listening.
+- Set a parental PIN when creating the first child profile. It protects adult profiles without a personal PIN and opens the **Parents’ area** from the child’s library, where you can turn off kids mode. These settings are local to each app and device.
 
-Les morceaux et les pochettes de la démo sont inclus dans les deux cibles depuis `Demo/media`.
-Exécuter `git lfs pull` avant de compiler pour pouvoir écouter hors ligne.
-Si les fichiers sont de simples pointeurs Git LFS, Platine tente de charger les médias à distance.
-Les [crédits des artistes](Demo/CREDITS.md) accompagnent les fichiers dans l’app.
+## Build from source
 
-## Interface partagée
+Use Xcode 26 or later with Swift 6. Clone [Coulisse](https://github.com/ArticleNeuf/coulisse) alongside `platine` so Xcode can resolve the local SwiftUI package at `../coulisse`. Open `Platine.xcodeproj` or run the following from the Platine directory to build for the iOS simulator.
 
-Placer le dépôt [coulisse](https://github.com/cbrunie/coulisse) dans `../coulisse` avec une
-révision qui fournit `rootPageHeader`, `NavigationAvatar.menu`, `ServerUnavailable` et `SavedProfileButton`
-en plus de `CollectionPage` et `ProfilePage`. Xcode utilise le paquet local pour iOS, Mac Catalyst et tvOS.
-Le projet de cette app s’ouvre seul avec ce voisin. Pour travailler sur les deux apps,
-placer `projecteur`, `platine` et `coulisse` côte à côte et ouvrir
-`projecteur/Coulisse.xcworkspace`. Les changements du kit s’appliquent à la recompilation.
+```sh
+git lfs pull
+xcodebuild -project Platine.xcodeproj -scheme Platine \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
 
-Depuis `projecteur`, `python3 outils/verifier_coulisse.py --build` vérifie les usages partagés,
-exécute les tests de Coulisse sur Mac Catalyst et compile les six variantes des apps.
+Git LFS fetches the tracks and artwork in [Demo/media](Demo/media) for offline playback in both targets. If the bundle contains only LFS pointers, Platine tries to fetch the demo media online.
 
-Compiler pour le simulateur :
+| Platform | Scheme | Build destination |
+| --- | --- | --- |
+| iOS and iPadOS 26+ | `Platine` | `generic/platform=iOS Simulator` |
+| Mac Catalyst 26+ | `Platine` | `platform=macOS,variant=Mac Catalyst` |
+| tvOS 26+ | `PlatineTV` | `generic/platform=tvOS Simulator` |
 
-    xcodebuild -project Platine.xcodeproj -scheme Platine \
-      -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+### Project layout
 
-Logos des services (réglages) : [dashboard-icons](https://github.com/homarr-labs/dashboard-icons)
-pour les logos en couleur, [Simple Icons](https://simpleicons.org) (CC0) pour Last.fm et
-MusicBrainz. Les marques appartiennent à leurs propriétaires.
+Xcode tracks the source folders automatically. [Shared](Shared) contains the API client, player, theme and assets for every platform. [iOS](iOS) adapts to iPhone and iPad, [Mac](Mac) adds the Catalyst interface and [TV](TV) contains the Apple TV app.
+
+[LibraryPath.swift](Shared/API/LibraryPath.swift) defines the `/api/v3` prefix. [DroppedNeedle.swift](Shared/API/DroppedNeedle.swift) streams tracks from the server’s library through `/api/v3/stream/local/{id}`. The [player](Shared/Player) includes the animated [turntable](Shared/Player/Turntable.swift).
+
+### Shared development
+
+Use a Coulisse revision that includes `rootPageHeader`, `NavigationAvatar.menu`, `ServerUnavailable`, `SavedProfileButton`, `CollectionPage` and `ProfilePage`. To work on both apps, clone [Projecteur](https://github.com/ArticleNeuf/projecteur) alongside Platine and Coulisse. Open `projecteur/Coulisse.xcworkspace` and rebuild to pick up changes to the shared package. From `projecteur`, run `python3 outils/verifier_coulisse.py --build` to check shared UI usage, run Coulisse tests on Mac Catalyst and build all six app variants.
+
+## Credits
+
+The [demo music credits](Demo/CREDITS.md) ship with both targets. Service logos in Settings come from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) for the color versions and [Simple Icons](https://simpleicons.org) (CC0) for Last.fm and MusicBrainz. All trademarks belong to their respective owners.
