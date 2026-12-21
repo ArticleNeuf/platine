@@ -1,10 +1,10 @@
 <h1 align="center">
-  <img src="https://raw.githubusercontent.com/ArticleNeuf/.github/main/profile/banners/platine.png" width="100%" alt="Platine">
+  <img src="https://raw.githubusercontent.com/Isoloir/.github/main/profile/banners/platine.png" width="100%" alt="Platine">
 </h1>
 
 <p align="center">
-  <a href="https://github.com/ArticleNeuf">ArticleNeuf</a> &nbsp;·&nbsp; <strong>Alinéa 01</strong>
-  <br><sub><a href="https://github.com/ArticleNeuf/.github#readme">Manifeste</a> &nbsp;·&nbsp; <a href="LICENSE">AGPL v3</a></sub>
+  <a href="https://github.com/Isoloir">Isoloir</a> &nbsp;·&nbsp; <strong>01 · Music</strong>
+  <br><sub><a href="https://github.com/Isoloir/.github#readme">Manifeste</a> &nbsp;·&nbsp; <a href="LICENSE">AGPL v3</a></sub>
 </p>
 
 **Platine** puts your [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) collection on a virtual turntable. Pick an album and its artwork becomes the spinning label on a vinyl record. When synced lyrics are available, tap a line to hear it again.
@@ -30,7 +30,7 @@ Each profile gets its own now-playing status and sends plays to its connected se
 
 ## Build from source
 
-Use Xcode 26 or later with Swift 6. Clone [Coulisse](https://github.com/ArticleNeuf/coulisse) alongside `platine` so Xcode can resolve the local SwiftUI package at `../coulisse`. Open `Platine.xcodeproj` or run the following from the Platine directory to build for the iOS simulator.
+Use Xcode 26 or later with Swift 6. Clone [Coulisse](https://github.com/Isoloir/coulisse) alongside `platine` so Xcode can resolve the local SwiftUI package at `../coulisse`. Open `Platine.xcodeproj` or run the following from the Platine directory to build for the iOS simulator.
 
 ```sh
 git lfs pull
@@ -54,7 +54,7 @@ Xcode tracks the source folders automatically. [Shared](Shared) contains the API
 
 ### Shared development
 
-Use a Coulisse revision that includes `rootPageHeader`, `NavigationAvatar.menu`, `ServerUnavailable`, `SavedProfileButton`, `CollectionPage` and `ProfilePage`. To work on both apps, clone [Projecteur](https://github.com/ArticleNeuf/projecteur) alongside Platine and Coulisse. Open `projecteur/Coulisse.xcworkspace` and rebuild to pick up changes to the shared package. From `projecteur`, run `python3 outils/verifier_coulisse.py --build` to check shared UI usage, run Coulisse tests on Mac Catalyst and build all six app variants.
+Use a Coulisse revision that includes `rootPageHeader`, `NavigationAvatar.menu`, `ServerUnavailable`, `SavedProfileButton`, `CollectionPage` and `ProfilePage`. To work on both apps, clone [Projecteur](https://github.com/Isoloir/projecteur) alongside Platine and Coulisse. Open `projecteur/Coulisse.xcworkspace` and rebuild to pick up changes to the shared package. From `projecteur`, run `python3 outils/verifier_coulisse.py --build` to check shared UI usage, run Coulisse tests on Mac Catalyst and build all six app variants.
 
 ## License and credits
 
