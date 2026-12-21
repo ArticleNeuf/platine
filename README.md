@@ -12,7 +12,7 @@ Pick an album to see its cover spin on the turntable. Tap a line of synced lyric
 On Apple TV, choose who’s listening so each person keeps their own history.
 Play a mix, browse recommendations or search the catalog. If an album is missing, request it and follow its progress in **Demandes** and **Wanted**.
 
-[Try the demo](#try-the-demo) · [Privacy](#where-your-data-goes) · [Build from source](#build-from-source)
+[Demo](#try-the-demo) · [Privacy](#where-your-data-goes) · [Build from source](#build-from-source)
 
 ## Try the demo
 
