@@ -2,14 +2,15 @@
   <img src="https://raw.githubusercontent.com/Isoloir/.github/main/profile/banners/platine.png" width="100%" alt="Platine">
 </h1>
 
-<p align="center">
-  <a href="https://github.com/Isoloir">Isoloir</a> &nbsp;·&nbsp; <strong>01 · Music</strong>
-  <br><sub><a href="https://github.com/Isoloir/.github#readme">Manifeste</a> &nbsp;·&nbsp; <a href="LICENSE">AGPL v3</a></sub>
-</p>
+**Platine** <samp>/pla.tin/</samp> · French for *turntable*
 
-**Platine** puts your [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) collection on a virtual turntable. Pick an album and its artwork becomes the spinning label on a vinyl record. When synced lyrics are available, tap a line to hear it again.
+Play albums from your [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) v3 server on iPhone, iPad, Mac or Apple TV.
+Pick an album and its cover spins on a virtual turntable. When synced lyrics are available, tap a line to hear it again.
 
-Connect to your DroppedNeedle v3 server on iPhone, iPad, Mac or Apple TV. Play a mix from your library, browse recommendations or search the catalog. If an album is missing, request it and follow its progress in **Requests** and **Wanted**.
+On Apple TV, choose who’s listening so each person keeps their own history.
+Play a mix, browse recommendations or search the catalog. If an album is missing, request it and follow its progress in **Requests** and **Wanted**.
+
+[Try the demo](#try-the-demo) · [Privacy](#where-your-data-goes) · [Build from source](#build-from-source)
 
 ## Try the demo
 
@@ -27,6 +28,14 @@ Each profile gets its own now-playing status and sends plays to its connected se
 - Choose **Create a PIN** to require four digits at launch and when switching profiles. **Lock now** ends playback and keeps the account on the device.
 - Set the child’s permissions in DroppedNeedle first, then sign in with that account. The child can see every album and track the server allows. **Kids mode** leaves server permissions unchanged and disables catalog suggestions, requests and group listening.
 - Set a parental PIN when creating the first child profile. It protects adult profiles without a personal PIN and opens the **Parents’ area** from the child’s library, where you can turn off kids mode. These settings are local to each app and device.
+
+## Where your data goes
+
+Your DroppedNeedle server streams the music. Platine keeps your session token in the Apple Keychain.
+When you listen together, each profile uses its own settings for connected services.
+The demo uses bundled tracks and can fetch missing media from GitHub.
+
+Read the [privacy policy](AppStore/privacy.md#platine--privacy-policy).
 
 ## Build from source
 
@@ -62,3 +71,7 @@ Platine is licensed under the [GNU Affero General Public License, version 3 only
 
 The demo tracks and artwork retain their original licenses. Both targets include the
 [artist credits and license terms](Demo/CREDITS.md). Service logos in Settings come from [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) for the color versions and [Simple Icons](https://simpleicons.org) (CC0) for Last.fm and MusicBrainz. All trademarks belong to their respective owners.
+
+---
+
+[Isoloir](https://github.com/Isoloir) · 01 · Music · [Manifeste](https://github.com/Isoloir/.github#readme)
