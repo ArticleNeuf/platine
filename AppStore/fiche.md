@@ -1,11 +1,11 @@
-# Platine — fiche App Store Connect
+# platine — fiche App Store Connect
 
 Bundle ID : `fr.cbrunie.platter` (iOS, iPadOS, Mac Catalyst et tvOS sur la même fiche, achat universel).
 Langue principale : Français.
 
 ## English (UK) — langue principale de la fiche
 
-- **Name** : `Platine` (si pris : `Platine for DroppedNeedle`)
+- **Name** : `platine` (si pris : `platine for DroppedNeedle`)
 - **Subtitle** (30 max) : `Your DroppedNeedle music, live`
 
 **Promotional Text** (170 max)
@@ -15,7 +15,7 @@ Drop the needle on your own music collection: your DroppedNeedle server in your 
 
 **Description**
 ```
-Platine is the native player for DroppedNeedle, the music server you host yourself. Your collection, your quality, your rules, with the care of a real turntable.
+platine is the native player for DroppedNeedle, the music server you host yourself. Your collection, your quality, your rules, with the care of a real turntable.
 
 YOUR COLLECTION
 • Albums, artists, tracks and playlists from your server, with big beautiful artwork
@@ -40,9 +40,9 @@ EVERYWHERE
 • CarPlay: your crate, recent albums and playlists in the car
 • Siri and Shortcuts: play your crate, pause, next track, without opening the app
 
-Platine requires a DroppedNeedle server (free, open-source, self-hosted) and an account on it. The app is currently in French.
+platine requires a DroppedNeedle server (free, open-source, self-hosted) and an account on it. The app is currently in French.
 
-Platine collects no data: it only talks to your server.
+platine collects no data: it only talks to your server.
 ```
 
 **Keywords** (100 max)
@@ -52,7 +52,7 @@ music,player,flac,selfhosted,server,library,vinyl,albums,carplay,playlist,lossle
 
 **What's New**
 ```
-First release of Platine.
+First release of platine.
 ```
 
 - **Copyright** : `2026 cbrunie`
@@ -64,8 +64,8 @@ Les notes pour la vérification ci-dessous sont déjà en anglais. Le français 
 
 ## Informations de l'app (version française)
 
-- **Nom** (30 max) : `Platine`
-  - si déjà pris : `Platine pour DroppedNeedle`
+- **Nom** (30 max) : `platine`
+  - si déjà pris : `platine pour DroppedNeedle`
 - **Sous-titre** (30 max) : `Ta discothèque DroppedNeedle`
 - **Catégorie principale** : Musique
 - **Catégorie secondaire** : Divertissement
@@ -83,7 +83,7 @@ Pose l'aiguille sur ta propre discothèque : ton serveur DroppedNeedle dans la p
 ## Description (4000 max)
 
 ```
-Platine est le lecteur natif de DroppedNeedle, le serveur de musique que tu héberges toi-même. Ta discothèque, ta qualité, tes règles, avec le soin d'une vraie platine.
+platine est le lecteur natif de DroppedNeedle, le serveur de musique que tu héberges toi-même. Ta discothèque, ta qualité, tes règles, avec le soin d'une vraie platine.
 
 TA DISCOTHÈQUE
 • Albums, artistes, morceaux et playlists de ton serveur, avec les pochettes en grand
@@ -108,7 +108,7 @@ PARTOUT
 • CarPlay : le bac, les albums récents et tes playlists dans la voiture
 • Siri et Raccourcis : « Lire le bac », pause, morceau suivant, sans ouvrir l'app
 
-Platine nécessite un serveur DroppedNeedle (logiciel libre, auto-hébergé) et un compte sur ce serveur. Platine ne collecte aucune donnée : l'app ne parle qu'à ton serveur.
+platine nécessite un serveur DroppedNeedle (logiciel libre, auto-hébergé) et un compte sur ce serveur. platine ne collecte aucune donnée : l'app ne parle qu'à ton serveur.
 ```
 
 ## Mots-clés (100 max, sans espaces après les virgules)
@@ -120,7 +120,7 @@ musique,lecteur,flac,auto-hébergé,serveur,discothèque,vinyle,albums,carplay,p
 ## Nouveautés de cette version
 
 ```
-Première version de Platine.
+Première version de platine.
 ```
 
 ## Informations pour la vérification (App Review)
@@ -130,7 +130,7 @@ Première version de Platine.
 - **Notes** (en anglais, les vérificateurs lisent l'anglais) :
 
 ```
-Platine is a native client for DroppedNeedle, an open-source self-hosted music server. Each user connects to their own server; there is no account system run by us.
+platine is a native client for DroppedNeedle, an open-source self-hosted music server. Each user connects to their own server; there is no account system run by us.
 
 To review the app, use the built-in demo mode (no server needed):
 1. On the login screen, type "demo" in the "Server" field.
@@ -178,15 +178,15 @@ Dossier `AppStore/screenshots/` :
 Formulaire : https://developer.apple.com/contact/carplay/ (connecté avec ton compte développeur).
 
 - **App type / CarPlay category** : Audio
-- **App name** : Platine
+- **App name** : platine
 - **Bundle ID** : fr.cbrunie.platter
 - **App Store URL** : (vide si pas encore publiée)
 - **Description** (anglais) :
 
 ```
-Platine is a music player for DroppedNeedle, an open-source self-hosted music server. Users stream their own music library (albums, playlists, FLAC) from their own server.
+platine is a music player for DroppedNeedle, an open-source self-hosted music server. Users stream their own music library (albums, playlists, FLAC) from their own server.
 
-In CarPlay, Platine uses the audio templates only: a tab bar with three list templates (the user's "crate" queue, recently added albums, playlists) and the system Now Playing template. Playback starts with one tap; no text entry or video while driving.
+In CarPlay, platine uses the audio templates only: a tab bar with three list templates (the user's "crate" queue, recently added albums, playlists) and the system Now Playing template. Playback starts with one tap; no text entry or video while driving.
 
 The app already uses background audio, MPNowPlayingInfoCenter and MPRemoteCommandCenter, and the CarPlay scene is implemented and tested in the CarPlay simulator.
 ```
@@ -203,9 +203,9 @@ Après l'accord d'Apple (quelques jours à quelques semaines) :
 Champ texte de la page tvOS (l'Apple TV ne peut pas ouvrir de lien, Apple demande le texte lui-même) :
 
 ```
-Platine does not collect any personal data.
+platine does not collect any personal data.
 
-Platine has no ads, analytics or third-party SDKs. The app only communicates with the DroppedNeedle server whose address you enter. That server belongs to you or to whoever hosts it; the developer has no access to it.
+platine has no ads, analytics or third-party SDKs. The app only communicates with the DroppedNeedle server whose address you enter. That server belongs to you or to whoever hosts it; the developer has no access to it.
 
 Your session token is stored in the Keychain of your Apple TV. Your preferences stay on the device and are erased when you sign out.
 
