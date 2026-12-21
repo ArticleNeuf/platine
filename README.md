@@ -2,32 +2,39 @@
   <img src="https://raw.githubusercontent.com/Isoloir/.github/main/profile/banners/platine.png" width="100%" alt="Platine">
 </h1>
 
-**Platine** <samp>/pla.tin/</samp> · French for *turntable*
+<p align="center">
+  <strong>Platine</strong> <samp>/pla.tin/</samp> · French for <em>turntable</em>
+</p>
 
-Play albums from your [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) v3 server on iPhone, iPad, Mac or Apple TV.
-Pick an album and its cover spins on a virtual turntable. When synced lyrics are available, tap a line to hear it again.
+Play music from your [DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) v3 server on iPhone, iPad, Mac or Apple TV.
+Pick an album to see its cover spin on the turntable. Tap a line of synced lyrics to hear it again.
 
 On Apple TV, choose who’s listening so each person keeps their own history.
-Play a mix, browse recommendations or search the catalog. If an album is missing, request it and follow its progress in **Requests** and **Wanted**.
+Play a mix, browse recommendations or search the catalog. If an album is missing, request it and follow its progress in **Demandes** and **Wanted**.
 
 [Try the demo](#try-the-demo) · [Privacy](#where-your-data-goes) · [Build from source](#build-from-source)
 
 ## Try the demo
 
-Choose **Try the demo** on the sign-in screen to explore three albums and a playlist without a server. The first profile is `demo`. To try listening together, add another account with `demo` as the server, `demo2` as the username and any demo password.
+On the sign-in screen, choose **Essayer la démo** to explore three albums and a playlist without a server.
+The bundled tracks and artwork work offline. Platine fetches missing files from GitHub.
+
+The first profile is `demo`. To try listening together, add another account with `demo` as the server,
+`demo2` as the username and any demo password.
 
 ## Listen together
 
-Share one playback session while keeping everyone’s listening history separate. In **Settings**, turn on **Listen together** and select other accounts on the same server. On Apple TV, choose **Together** under **Who’s listening?** and confirm the profiles.
+In **Réglages**, turn on **Écouter ensemble** and select other accounts on the same server.
+On Apple TV, choose **Ensemble** under **Qui écoute ?** and confirm the profiles.
 
 Each profile gets its own now-playing status and sends plays to its connected services according to its settings. Listeners join on the next track and leave as soon as you deselect them. Switching the main profile or closing the app ends the group session.
 
 ## Profiles and parental controls
 
-- A single account opens automatically. With several accounts, select one and enable **Default profile** in its settings. Turn it off to choose a profile at launch.
-- Choose **Create a PIN** to require four digits at launch and when switching profiles. **Lock now** ends playback and keeps the account on the device.
-- Set the child’s permissions in DroppedNeedle first, then sign in with that account. The child can see every album and track the server allows. **Kids mode** leaves server permissions unchanged and disables catalog suggestions, requests and group listening.
-- Set a parental PIN when creating the first child profile. It protects adult profiles without a personal PIN and opens the **Parents’ area** from the child’s library, where you can turn off kids mode. These settings are local to each app and device.
+- A single account opens automatically. With several accounts, select one and enable **Profil par défaut** in its settings. Turn it off to choose a profile at launch.
+- Choose **Créer un code PIN** to require four digits at launch and when switching profiles. **Verrouiller maintenant** ends playback and keeps the account on the device.
+- Set the child’s permissions in DroppedNeedle first, then sign in with that account. The child can see every album and track the server allows. Choosing **Activer le mode enfant** leaves server permissions unchanged and disables catalog suggestions, requests and group listening.
+- Set a parental PIN when creating the first child profile. It protects adult profiles without a personal PIN and opens **Espace parents** from the child’s library, where you can turn off kids mode. These settings are local to each app and device.
 
 ## Where your data goes
 
@@ -74,4 +81,7 @@ The demo tracks and artwork retain their original licenses. Both targets include
 
 ---
 
-[Isoloir](https://github.com/Isoloir) · 01 · Music · [Manifeste](https://github.com/Isoloir/.github#readme)
+<p align="center">
+  <a href="https://github.com/Isoloir">Isoloir</a> &nbsp;·&nbsp; Music &nbsp;·&nbsp;
+  <a href="https://github.com/Isoloir/.github#readme">Manifeste</a>
+</p>
